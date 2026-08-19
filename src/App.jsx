@@ -11,6 +11,8 @@ import { SectionDetail } from './pages/SectionDetail';
 import { StudentProfile } from './pages/StudentProfile';
 import { TeacherManagement } from './pages/TeacherManagement';
 import { NotificationsCenter } from './pages/NotificationsCenter';
+import { Import } from './pages/Import';
+import { AuditLog } from './pages/AuditLog';
 
 export default function App() {
   return (
@@ -44,6 +46,8 @@ export default function App() {
             <Route path="/classes/:gradeId/:sectionId/student/:studentId" element={<StudentProfile />} />
             <Route path="/teachers" element={<TeacherManagement />} />
             <Route path="/notifications" element={<NotificationsCenter />} />
+            <Route path="/import" element={<Import />} />
+            <Route path="/audit" element={<AuditLog />} />
           </Route>
 
           {/* Unknown paths land on the dashboard; the guard sends signed-out

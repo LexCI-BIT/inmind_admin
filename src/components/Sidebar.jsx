@@ -1,4 +1,4 @@
-import { X, LayoutDashboard, GraduationCap, Users, Bell, LogOut, ChevronDown } from 'lucide-react';
+import { X, LayoutDashboard, GraduationCap, Users, Bell, LogOut, ChevronDown, Upload, ScrollText } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext';
 
@@ -9,7 +9,11 @@ const NAV = [
   ]},
   { group: 'Operations', items: [
     { path: '/teachers',      label: 'Teachers & Classes', Icon: Users },
+    { path: '/import',        label: 'Bulk Import',        Icon: Upload },
     { path: '/notifications', label: 'Notifications',      Icon: Bell },
+  ]},
+  { group: 'Records', items: [
+    { path: '/audit',         label: 'Audit Log',          Icon: ScrollText },
   ]},
 ];
 

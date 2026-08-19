@@ -47,6 +47,19 @@ export function NotificationsCenter({ onMenuClick }) {
           </p>
         </div>
 
+        <div className="mb-5 flex items-start gap-2 rounded-[14px] border border-[#f8c471] bg-[#fef5e7] px-3.5 py-2.5">
+          <Clock4 className="w-4 h-4 text-[#b9770e] shrink-0 mt-px" />
+          <div>
+            <p className="text-[11.5px] font-bold text-[#8a6116] leading-tight mb-0.5">
+              Coming soon
+            </p>
+            <p className="text-[10.5px] text-[#8a6116]/85 leading-snug">
+              Sending is not wired up yet, and the figures and history below are
+              placeholders rather than real delivery data.
+            </p>
+          </div>
+        </div>
+
         {/* Dynamic Stats Cards Grid */}
         <div className="grid grid-cols-2 gap-3 mb-6">
           {/* SENT Card */}
@@ -277,10 +290,21 @@ export function NotificationsCenter({ onMenuClick }) {
 
             {/* Action Buttons */}
             <div className="flex items-center justify-end gap-2 mt-2">
-              <button className="flex items-center gap-1.5 px-4 py-2 bg-white border border-gray-200 rounded-lg text-[11px] font-bold text-gray-700 hover:bg-gray-50 transition-colors shadow-sm">
+              {/* Nothing behind these yet — there is no notifications
+                  backend. Disabled with an explanation beats a button that
+                  silently does nothing. */}
+              <button
+                disabled
+                title="Notification delivery is not built yet"
+                className="flex items-center gap-1.5 px-4 py-2 bg-white border border-gray-200 rounded-lg text-[11px] font-bold text-gray-400 cursor-not-allowed shadow-sm"
+              >
                 <Save className="w-3.5 h-3.5" /> Save Draft
               </button>
-              <button className="flex items-center gap-1.5 px-4 py-2 bg-[#0e3a56] hover:bg-[#1a5276] text-white rounded-lg text-[11px] font-bold transition-colors shadow-sm">
+              <button
+                disabled
+                title="Notification delivery is not built yet"
+                className="flex items-center gap-1.5 px-4 py-2 bg-gray-100 border border-gray-200 text-gray-400 rounded-lg text-[11px] font-bold cursor-not-allowed shadow-sm"
+              >
                 <Send className="w-3.5 h-3.5" /> Send Now
               </button>
             </div>
