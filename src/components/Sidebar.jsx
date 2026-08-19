@@ -1,6 +1,7 @@
 import { X, LayoutDashboard, GraduationCap, Users, Bell, LogOut, ChevronDown, Upload, ScrollText } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext';
+import { confirmNavigation } from '../lib/navGuard';
 
 const NAV = [
   { group: 'Overview',   items: [
@@ -23,6 +24,9 @@ export function Sidebar({ open, onClose }) {
   const { profile, schools, activeSchool, activeSchoolId, isSuperadmin, setActiveSchool, signOut } = useAuth();
 
   const navTo = (path) => {
+    // Blocked only while a screen has armed the guard — today that is the
+    // import screen holding unprinted credential codes.
+    if (!confirmNavigation()) return;
     navigate(path);
     onClose();
   };
@@ -128,7 +132,7 @@ export function Sidebar({ open, onClose }) {
             </div>
           </div>
           <button
-            onClick={signOut}
+            onClick={() => { if (confirmNavigation()) signOut(); }}
             className="w-full flex items-center justify-center gap-2 rounded-xl border border-gray-200 py-2 text-[12px] font-bold text-gray-600 hover:bg-gray-50 hover:text-gray-900 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />

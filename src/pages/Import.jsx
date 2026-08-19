@@ -5,6 +5,7 @@ import { LoadingCard, ErrorCard, Breadcrumb, formatDate } from '../components/ui
 import { useAuth } from '../lib/AuthContext';
 import { useRoster } from '../lib/useRoster';
 import { supabase } from '../lib/supabase';
+import { setNavGuard, clearNavGuard } from '../lib/navGuard';
 import { KINDS, validateRows, summarise } from '../lib/importSpec';
 import { downloadTemplate, parseFile } from '../lib/importXlsx';
 import {
@@ -56,13 +57,21 @@ export function Import() {
 
   useEffect(() => { loadBatches(); }, [loadBatches]);
 
-  // Plaintext codes live only in memory on this screen. Warn on reload/close
-  // for as long as any are still on display.
+  // Plaintext codes live only in memory on this screen. Guard both ways out:
+  // beforeunload covers reload/close, navGuard covers sidebar navigation
+  // (a router transition, which fires no browser event at all).
   useEffect(() => {
     if (slips.length === 0) return undefined;
     const handler = (e) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
+    setNavGuard(
+      'The one-time codes on this screen have not been printed yet. ' +
+      'They cannot be shown again. Leave anyway?'
+    );
+    return () => {
+      window.removeEventListener('beforeunload', handler);
+      clearNavGuard();
+    };
   }, [slips.length]);
 
   const knownSections = useMemo(() => {
@@ -169,6 +178,21 @@ export function Import() {
         });
         for (const extra of c.extra_slips ?? []) {
           flat.push({ ...extra, group, user_id: null });
+        }
+      }
+
+      // Parent slips arrive without a user_id, so resolve them via parents.
+      // Without this every parent slip printed the vague "14 days from issue"
+      // fallback while student slips showed a real date.
+      const parentLoginIds = flat.filter((s) => !s.user_id && s.login_id).map((s) => s.login_id);
+      if (parentLoginIds.length) {
+        const { data: parentRows } = await supabase
+          .from('parents')
+          .select('user_id, login_id')
+          .in('login_id', parentLoginIds);
+        const byLoginId = new Map((parentRows ?? []).map((p) => [p.login_id, p.user_id]));
+        for (const s of flat) {
+          if (!s.user_id && byLoginId.has(s.login_id)) s.user_id = byLoginId.get(s.login_id);
         }
       }
 
