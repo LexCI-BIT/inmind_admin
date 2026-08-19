@@ -31,6 +31,8 @@ export default defineConfig({
     })
   ],
   server: {
-    port: 5174,
+    // 5180, not 5174: inmind-app falls back to 5174 when 5173 is taken,
+    // and the two dev servers would shadow each other on the same origin.
+    port: 5180,
   },
 })
