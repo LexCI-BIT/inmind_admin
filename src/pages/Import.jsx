@@ -4,7 +4,6 @@ import { CredentialSlips } from '../components/CredentialSlips';
 import { LoadingCard, ErrorCard, Breadcrumb, formatDate } from '../components/ui';
 import { useAuth } from '../lib/AuthContext';
 import { useRoster } from '../lib/useRoster';
-import { supabase } from '../lib/supabase';
 import { setNavGuard, clearNavGuard } from '../lib/navGuard';
 import { KINDS, validateRows, summarise } from '../lib/importSpec';
 import { downloadTemplate, parseFile } from '../lib/importXlsx';
@@ -82,6 +81,18 @@ export function Import() {
     return set;
   }, [roster.data]);
 
+  // The importer must not run on partial context. knownSections comes from the
+  // roster and schoolCode from v_schools_overview; if either failed to load,
+  // validation does not merely lose polish — it silently SKIPS the
+  // cross-school school_code check and flags every existing section as new.
+  // Refuse the upload instead of producing a preview that looks authoritative.
+  const contextReady = !roster.loading && !roster.error && !!activeSchool?.code;
+  const contextProblem = roster.error
+    ? 'The roster could not be loaded, so rows cannot be checked against existing classes.'
+    : !activeSchool?.code
+      ? "This school's record could not be loaded, so the school_code column cannot be verified."
+      : '';
+
   const summary = useMemo(() => summarise(results), [results]);
   const blocking = summary.errorRows > 0;
 
@@ -99,6 +110,11 @@ export function Import() {
   async function handleFile(event) {
     const file = event.target.files?.[0];
     if (!file || !activeSchoolId) return;
+    if (!contextReady) {
+      setError(contextProblem || 'Still loading this school. Try again in a moment.');
+      if (fileRef.current) fileRef.current.value = '';
+      return;
+    }
     setError('');
     setBusy('Reading the file…');
 
@@ -164,6 +180,11 @@ export function Import() {
 
       // Flatten created[] + each row's extra_slips[] (parents) into one list,
       // tagging each with the class it belongs to for grouped printing.
+      //
+      // commit-import v4 returns expires_at on both the created rows and the
+      // parent slips, so there is nothing to read back: an earlier version had
+      // to re-query user_credentials, and resolve parent user_ids through
+      // parents.login_id just to give parent slips a real date.
       const byRowNumber = new Map(results.map((r) => [r.row_number, r.raw]));
       const flat = [];
       for (const c of response.created ?? []) {
@@ -173,40 +194,14 @@ export function Import() {
           : 'Staff';
         flat.push({
           role: kind === 'students' ? 'student' : 'teacher',
-          name: c.name, login_id: c.login_id, credential_code: c.credential_code,
-          user_id: c.user_id, group,
+          name: c.name,
+          login_id: c.login_id,
+          credential_code: c.credential_code,
+          expires_at: c.expires_at ?? null,
+          group,
         });
         for (const extra of c.extra_slips ?? []) {
-          flat.push({ ...extra, group, user_id: null });
-        }
-      }
-
-      // Parent slips arrive without a user_id, so resolve them via parents.
-      // Without this every parent slip printed the vague "14 days from issue"
-      // fallback while student slips showed a real date.
-      const parentLoginIds = flat.filter((s) => !s.user_id && s.login_id).map((s) => s.login_id);
-      if (parentLoginIds.length) {
-        const { data: parentRows } = await supabase
-          .from('parents')
-          .select('user_id, login_id')
-          .in('login_id', parentLoginIds);
-        const byLoginId = new Map((parentRows ?? []).map((p) => [p.login_id, p.user_id]));
-        for (const s of flat) {
-          if (!s.user_id && byLoginId.has(s.login_id)) s.user_id = byLoginId.get(s.login_id);
-        }
-      }
-
-      // Expiry is set server-side and is not in the response; read it back so
-      // the slip can print a real "use before" date.
-      const ids = flat.map((s) => s.user_id).filter(Boolean);
-      if (ids.length) {
-        const { data: creds } = await supabase
-          .from('user_credentials')
-          .select('user_id, expires_at')
-          .in('user_id', ids);
-        const byUser = new Map((creds ?? []).map((c) => [c.user_id, c.expires_at]));
-        for (const s of flat) {
-          if (s.user_id) s.expires_at = byUser.get(s.user_id) ?? null;
+          flat.push({ ...extra, group });
         }
       }
 
@@ -293,12 +288,27 @@ export function Import() {
               </div>
             </button>
 
-            <label className="block w-full bg-white rounded-[16px] p-4 shadow-sm border border-gray-200 hover:border-[#2980b9]/40 transition-colors cursor-pointer mb-5">
+            {!contextReady && !roster.loading && (
+              <div className="mb-3 flex items-start gap-2 rounded-[14px] border border-[#f5b7b1] bg-[#fdedec] px-3.5 py-2.5">
+                <AlertCircle className="w-4 h-4 text-[#b03a2e] shrink-0 mt-px" />
+                <div>
+                  <p className="text-[11.5px] font-bold text-[#922b21] leading-tight mb-0.5">
+                    Import unavailable
+                  </p>
+                  <p className="text-[10.5px] text-[#922b21]/85 leading-snug">{contextProblem}</p>
+                </div>
+              </div>
+            )}
+
+            <label className={`block w-full bg-white rounded-[16px] p-4 shadow-sm border border-gray-200 transition-colors mb-5 ${
+              contextReady ? 'hover:border-[#2980b9]/40 cursor-pointer' : 'opacity-50 cursor-not-allowed'
+            }`}>
               <input
                 ref={fileRef}
                 type="file"
                 accept=".xlsx,.xls,.csv"
                 onChange={handleFile}
+                disabled={!contextReady}
                 className="hidden"
               />
               <div className="flex items-center gap-4">
