@@ -193,8 +193,23 @@ export function CreateSectionModal({
                   </div>
                 )}
                 {!fixedGrade && gradeChoice === NEW_GRADE && (
-                  <input value={newGrade} onChange={(e) => setNewGrade(e.target.value)}
-                    placeholder="10" className={`${field} mt-2`} />
+                  <div className="mt-2">
+                    <label htmlFor="cs-new-grade" className="text-[9px] font-bold text-[#1a5276] uppercase tracking-wider mb-1 block">
+                      New grade number
+                    </label>
+                    <input
+                      id="cs-new-grade"
+                      // inputMode rather than type="number": class_name is text,
+                      // and plenty of schools have LKG / UKG / Nursery. This
+                      // gives the numeric keypad without rejecting those.
+                      inputMode="numeric"
+                      autoFocus
+                      value={newGrade}
+                      onChange={(e) => setNewGrade(e.target.value)}
+                      placeholder="10"
+                      className={`${field} border-[#2980b9] bg-white`}
+                    />
+                  </div>
                 )}
               </div>
               <div className="flex-1 min-w-0">
