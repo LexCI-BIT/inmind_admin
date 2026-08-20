@@ -15,7 +15,9 @@ export async function fetchExistingSections(schoolId) {
     .eq('school_id', schoolId);
 
   if (error) throw error;
-  return new Set((data ?? []).map((c) => `${c.class_name}|${c.section}`.toLowerCase()));
+  // A database trigger uppercases and trims class_name/section on every write
+  // path, so these keys are already canonical — no case folding needed.
+  return new Set((data ?? []).map((c) => `${c.class_name}|${c.section}`));
 }
 
 export async function createSection({ schoolId, className, section, programmeStartDate, academicYear, room, capacity }) {

@@ -5,7 +5,7 @@ import { LoadingCard, ErrorCard, EmptyCard, Breadcrumb, formatDate } from '../co
 import { useRoster } from '../lib/useRoster';
 import { useAuth } from '../lib/AuthContext';
 import { CreateSectionModal } from '../components/modals/CreateSectionModal';
-import { Users, CalendarClock, UserCircle2, AlertTriangle, Plus } from 'lucide-react';
+import { Users, CalendarClock, UserCircle2, AlertTriangle, Plus, Upload } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
   weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
@@ -49,13 +49,24 @@ export function GradeSections() {
           Each section&apos;s programme start date decides which day of content its students see.
         </p>
 
-        <button
-          onClick={() => setAddOpen(true)}
-          className="flex items-center gap-2 text-[12px] font-bold text-white bg-[#0e3a56] hover:bg-[#1a5276] rounded-xl px-4 py-2.5 mb-6 transition-colors shadow-sm"
-        >
-          <Plus className="w-4 h-4" strokeWidth={3} />
-          Add New Section
-        </button>
+        <div className="flex gap-2 mb-6">
+          <button
+            onClick={() => setAddOpen(true)}
+            className="flex items-center gap-2 text-[12px] font-bold text-white bg-[#0e3a56] hover:bg-[#1a5276] rounded-xl px-4 py-2.5 transition-colors shadow-sm"
+          >
+            <Plus className="w-4 h-4" strokeWidth={3} />
+            Add New Section
+          </button>
+          {/* Onboarding path: one file spanning every section of the grade.
+              Each row names its own section, which must already exist. */}
+          <button
+            onClick={() => navigate(`/classes/${encodeURIComponent(gradeId)}/import`)}
+            className="flex items-center gap-2 text-[12px] font-bold text-[#1a5276] bg-white border border-gray-200 rounded-xl px-4 py-2.5 transition-colors shadow-sm hover:bg-[#e8f4fc]"
+          >
+            <Upload className="w-4 h-4" />
+            Import whole grade
+          </button>
+        </div>
 
         {loading && <LoadingCard />}
         {!loading && error && <ErrorCard message={error} />}

@@ -51,8 +51,10 @@ export async function fetchStudents(schoolId) {
   const { data, error } = await supabase
     .from('students')
     .select(
+      // parents_name / parents_phone are gone from the table — parent contact
+      // is the linked account. Selecting them here broke every roster query.
       'id, user_id, login_id, admission_number, roll_number, class_name, section, ' +
-      'status, gender, preferred_language, parents_name, parents_phone, ' +
+      'status, gender, preferred_language, ' +
       'school_email, date_of_birth, users:user_id (full_name, email)'
     )
     .eq('school_id', schoolId)

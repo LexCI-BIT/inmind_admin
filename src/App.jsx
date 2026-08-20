@@ -11,7 +11,8 @@ import { SectionDetail } from './pages/SectionDetail';
 import { StudentProfile } from './pages/StudentProfile';
 import { TeacherManagement } from './pages/TeacherManagement';
 import { NotificationsCenter } from './pages/NotificationsCenter';
-import { Import } from './pages/Import';
+import { ImportFlow } from './pages/ImportFlow';
+import { ImportHistory } from './pages/ImportHistory';
 import { AuditLog } from './pages/AuditLog';
 
 export default function App() {
@@ -46,7 +47,11 @@ export default function App() {
             <Route path="/classes/:gradeId/:sectionId/student/:studentId" element={<StudentProfile />} />
             <Route path="/teachers" element={<TeacherManagement />} />
             <Route path="/notifications" element={<NotificationsCenter />} />
-            <Route path="/import" element={<Import />} />
+            {/* Imports start where their context is; /import is history only. */}
+            <Route path="/classes/:gradeId/import" element={<ImportFlow scope="grade" />} />
+            <Route path="/classes/:gradeId/:sectionId/import" element={<ImportFlow scope="section" />} />
+            <Route path="/teachers/import" element={<ImportFlow scope="teachers" />} />
+            <Route path="/import" element={<ImportHistory />} />
             <Route path="/audit" element={<AuditLog />} />
           </Route>
 

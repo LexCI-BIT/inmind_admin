@@ -7,7 +7,7 @@ import { MAX_IMPORT_ROWS } from '../../lib/importApi';
  * Chooser for the three ways students get added. Nothing is created here —
  * each option hands off to a path that already exists.
  */
-export function AddStudentsModal({ isOpen, onClose, schoolCode, onAddManually }) {
+export function AddStudentsModal({ isOpen, onClose, schoolCode, grade, section, uploadTo, onAddManually }) {
   const navigate = useNavigate();
   if (!isOpen) return null;
 
@@ -21,14 +21,14 @@ export function AddStudentsModal({ isOpen, onClose, schoolCode, onAddManually })
     {
       Icon: FileSpreadsheet,
       title: 'Upload Excel / CSV',
-      sub: 'Bulk import from spreadsheet',
-      onClick: () => navigate('/import?kind=students'),
+      sub: `Bulk import into ${grade}-${section}`,
+      onClick: () => navigate(uploadTo),
     },
     {
       Icon: Download,
       title: 'Download Template',
-      sub: 'Get the spreadsheet format first',
-      onClick: () => downloadTemplate('students', schoolCode),
+      sub: 'Pre-filled with this section',
+      onClick: () => downloadTemplate('students', { schoolCode, grade, section }),
     },
   ];
 

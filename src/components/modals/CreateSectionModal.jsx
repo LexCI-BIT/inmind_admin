@@ -74,7 +74,7 @@ export function CreateSectionModal({
     if (!grade) { setError('Choose a grade.'); return; }
     if (!name) { setError('Enter a section name.'); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) { setError('Choose a programme start date.'); return; }
-    if (existing.has(`${grade}|${name}`.toLowerCase())) {
+    if (existing.has(`${grade.toUpperCase()}|${name.toUpperCase()}`)) {
       setError(`Grade ${grade} section ${name} already exists.`);
       return;
     }

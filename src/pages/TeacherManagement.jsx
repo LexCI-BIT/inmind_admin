@@ -11,7 +11,7 @@ import { useRoster } from '../lib/useRoster';
 import { useAuth } from '../lib/AuthContext';
 import { tenureYears } from '../lib/teachers';
 import {
-  Users, UserPlus, Plus, Search, Pencil, Zap, UserX,
+  Users, UserPlus, Plus, Search, Pencil, Zap, UserX, Upload,
   Building2, ArrowLeftRight, CalendarClock,
 } from 'lucide-react';
 
@@ -121,6 +121,12 @@ export function TeacherManagement() {
               className="flex items-center gap-1 px-2.5 py-2 bg-white border border-gray-200 rounded-lg text-[11px] font-bold text-gray-700 hover:bg-gray-50 transition-colors shadow-sm"
             >
               <Plus className="w-3.5 h-3.5" /> Class
+            </button>
+            <button
+              onClick={() => navigate('/teachers/import')}
+              className="flex items-center gap-1 px-2.5 py-2 bg-white border border-gray-200 rounded-lg text-[11px] font-bold text-gray-700 hover:bg-gray-50 transition-colors shadow-sm"
+            >
+              <Upload className="w-3.5 h-3.5" /> Import
             </button>
             <button
               onClick={() => setAddTeacherOpen(true)}

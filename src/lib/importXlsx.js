@@ -21,20 +21,34 @@ function normaliseCell(value) {
   return String(value).trim();
 }
 
-/** Builds and downloads the .xlsx template: header row plus one example row. */
-export function downloadTemplate(kindKey, schoolCode) {
+/**
+ * Builds and downloads the .xlsx template: header row plus one example row.
+ *
+ * school_code, and where the import is scoped also grade and section, are
+ * pre-filled with the real values — they are locked context, not something
+ * the admin should be retyping and getting wrong.
+ */
+export function downloadTemplate(kindKey, { schoolCode, grade, section } = {}) {
   const spec = KINDS[kindKey];
   const headers = spec.columns.map((c) => c.label);
-  const example = spec.columns.map((c) =>
-    c.key === 'school_code' ? (schoolCode || c.example) : c.example
-  );
+  const fixed = {
+    school_code: schoolCode,
+    grade,
+    section,
+  };
+  const example = spec.columns.map((c) => fixed[c.key] ?? c.example);
 
   const sheet = XLSX.utils.aoa_to_sheet([headers, example]);
   sheet['!cols'] = headers.map((h) => ({ wch: Math.max(14, h.length + 2) }));
 
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, spec.label);
-  XLSX.writeFile(book, spec.templateName);
+
+  const suffix = [grade, section].filter(Boolean).join('-');
+  const name = suffix
+    ? spec.templateName.replace(/\.xlsx$/, `-${suffix}.xlsx`)
+    : spec.templateName;
+  XLSX.writeFile(book, name);
 }
 
 /**

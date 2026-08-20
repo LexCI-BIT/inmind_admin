@@ -151,9 +151,39 @@ export function validateRow(kind, row, context) {
   if (kind === 'students') {
     if (!String(row.preferred_language ?? '').trim()) out.preferred_language = 'English';
 
-    const sectionKey = `${String(row.grade ?? '').trim()}|${String(row.section ?? '').trim()}`;
-    if (row.grade && row.section && !context.knownSections.has(sectionKey)) {
-      warnings.push(`Grade ${row.grade} section ${row.section} does not exist yet and will be created`);
+    // Match the database trigger, which uppercases and trims grade/section on
+    // write. Without doing the same here the file's "9-a" would fail to match
+    // the stored "9-A" and every row would look like an unknown section.
+    const g = String(row.grade ?? '').trim().toUpperCase();
+    const sec = String(row.section ?? '').trim().toUpperCase();
+    if (g) out.grade = g;
+    if (sec) out.section = sec;
+
+    // Scope: an import belongs to a section (or, from the grade screen, to a
+    // grade). A row that disagrees is an error, not something to absorb —
+    // silently importing 9-B students into 9-A is the failure this prevents.
+    const lockedGrade = context.lockedGrade ? String(context.lockedGrade).toUpperCase() : null;
+    const lockedSection = context.lockedSection ? String(context.lockedSection).toUpperCase() : null;
+
+    if (lockedGrade && g && g !== lockedGrade) {
+      errors.push(
+        `This row is for grade ${g}, but you are importing into grade ${lockedGrade}`
+      );
+    }
+    if (lockedSection && sec && sec !== lockedSection) {
+      errors.push(
+        `This row is for ${g || '?'}-${sec}, but you are importing into ${lockedGrade}-${lockedSection}`
+      );
+    }
+
+    // Sections are created deliberately, never as a side effect of an import:
+    // a cohort carries programme_start_date, and one invented here would have
+    // no date and serve no content.
+    const sectionKey = `${g}|${sec}`;
+    if (g && sec && !lockedSection && !context.knownSections.has(sectionKey)) {
+      errors.push(
+        `Grade ${g} section ${sec} does not exist. Create the section first, then import into it.`
+      );
     }
     if (row.student_email && !EMAIL_RE.test(String(row.student_email).trim())) {
       warnings.push('student_email does not look like an email address');

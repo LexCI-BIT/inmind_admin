@@ -343,10 +343,20 @@ export function SectionDetail() {
             </div>
 
             {rows.length === 0 ? (
-              <EmptyCard
-                title="No students in this section"
-                body="Add them with the bulk importer — the section already exists, so the import will match it."
-              />
+              <div className="rounded-[16px] border border-dashed border-gray-300 bg-white px-4 py-8 text-center">
+                <Users className="w-6 h-6 text-gray-300 mx-auto mb-2" />
+                <p className="text-[13px] font-bold text-gray-800 mb-1">No students yet</p>
+                <p className="text-[11.5px] text-gray-500 leading-relaxed max-w-[280px] mx-auto mb-4">
+                  Add them from a spreadsheet or one at a time — either way they land
+                  straight into {gradeId}-{sectionId}.
+                </p>
+                <button
+                  onClick={() => setAddChooserOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a5276] hover:bg-[#154360] px-4 py-2.5 text-[12.5px] font-bold text-white transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" strokeWidth={3} /> Add students
+                </button>
+              </div>
             ) : visible.length === 0 ? (
               <EmptyCard title="No students match" body="Try clearing the search box or resetting the filters." />
             ) : (
@@ -409,6 +419,9 @@ export function SectionDetail() {
         isOpen={addChooserOpen}
         onClose={() => setAddChooserOpen(false)}
         schoolCode={activeSchool?.code}
+        grade={gradeId}
+        section={sectionId}
+        uploadTo={`/classes/${encodeURIComponent(gradeId)}/${encodeURIComponent(sectionId)}/import`}
         onAddManually={() => setAddStudentOpen(true)}
       />
 

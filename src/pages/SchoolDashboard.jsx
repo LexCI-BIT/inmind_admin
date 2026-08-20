@@ -286,7 +286,7 @@ export function SchoolDashboard() {
 
               <div className="flex flex-col gap-3">
                 <button
-                  onClick={() => navigate('/import?kind=teachers')}
+                  onClick={() => navigate('/teachers/import')}
                   className="bg-white rounded-[16px] p-4 shadow-sm border border-gray-100/50 flex items-center gap-4 hover:border-[#2980b9]/30 transition-colors text-left"
                 >
                   <div className="size-10 rounded-xl bg-[#e8f4fc] grid place-items-center shrink-0">

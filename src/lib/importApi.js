@@ -127,7 +127,7 @@ export async function commitImport(batchId) {
 export async function fetchBatches(schoolId, limit = 10) {
   const { data, error } = await supabase
     .from('import_batches')
-    .select('id, kind, filename, status, total_rows, valid_rows, error_rows, created_at, committed_at')
+    .select('id, kind, class_name, section, filename, status, total_rows, valid_rows, error_rows, created_at, committed_at')
     .eq('school_id', schoolId)
     .order('created_at', { ascending: false })
     .limit(limit);
