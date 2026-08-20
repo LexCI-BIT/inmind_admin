@@ -22,8 +22,8 @@ export function ClassDashboard() {
       <div className="px-4 pt-5 pb-10">
         <h2 className="text-[20px] font-bold text-gray-900 mb-1">Select a Grade</h2>
         <p className="text-[11px] text-gray-500 mb-6">
-          Grades and sections are derived from enrolled students — there is no separate
-          sections table.
+          Sections come from enrolled students and from classes created here — a new
+          section appears with no students until an import fills it.
         </p>
 
         {loading && <LoadingCard />}

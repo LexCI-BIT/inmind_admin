@@ -1,12 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Header } from '../components/Header';
-import { supabase } from '../lib/supabase';
+import { LoadingCard, ErrorCard } from '../components/ui';
+import { CreateSectionModal } from '../components/modals/CreateSectionModal';
 import { useAuth } from '../lib/AuthContext';
-import {
-  Users, GraduationCap, School, Layers, ShieldCheck,
-  AlertCircle, CalendarClock, ArrowRight,
-} from 'lucide-react';
+import { fetchDashboard } from '../lib/dashboard';
+import { Users, GraduationCap, School, UserPlus, PlusCircle } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
   weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
@@ -19,36 +18,28 @@ function greeting() {
   return 'Good evening';
 }
 
-function formatDate(value) {
-  if (!value) return '—';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+/** Axis top that is a round number and divides cleanly into five gridlines. */
+function niceMax(rawMax) {
+  const target = Math.max(1, rawMax);
+  const steps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000];
+  const step = steps.find((s) => s * 5 >= target) ?? Math.ceil(target / 5);
+  return step * 5;
 }
 
-function daysUntil(value) {
-  if (!value) return null;
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return null;
-  return Math.ceil((d - new Date()) / 86400000);
-}
-
-const STATUS_TONE = {
-  active: 'bg-[#eafaf1] text-[#1e8449] border-[#a9dfbf]',
-  onboarding: 'bg-[#fef5e7] text-[#b9770e] border-[#f8c471]',
-  suspended: 'bg-[#fdedec] text-[#b03a2e] border-[#f5b7b1]',
-};
+const GRADE_COLOURS = ['#1a5276', '#2980b9', '#5dade2', '#85c1e9', '#aed6f1', '#d6eaf8'];
+const DONUT_R = 38;
+const DONUT_C = 2 * Math.PI * DONUT_R;
 
 function StatCard({ label, value, sub, Icon }) {
   return (
     <div className="bg-white rounded-[16px] p-4 shadow-sm border border-gray-100/50">
       <div className="flex items-start justify-between">
-        <div className="min-w-0">
+        <div>
           <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-2">{label}</p>
-          <h3 className="text-[28px] font-bold text-[#1a5276] leading-none mb-2">{value}</h3>
-          <p className="text-[10px] text-gray-500 truncate">{sub}</p>
+          <h3 className="text-[32px] font-bold text-[#1a5276] leading-none mb-2">{value}</h3>
+          <p className="text-[10px] text-gray-500">{sub}</p>
         </div>
-        <div className="size-10 rounded-xl bg-[#e8f4fc] grid place-items-center shrink-0">
+        <div className="size-10 rounded-xl bg-[#e8f4fc] grid place-items-center">
           <Icon className="w-5 h-5 text-[#1a5276]" />
         </div>
       </div>
@@ -56,63 +47,49 @@ function StatCard({ label, value, sub, Icon }) {
   );
 }
 
-function DetailRow({ label, value }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 py-2 border-b border-gray-100 last:border-0">
-      <span className="text-[11px] text-gray-500 shrink-0">{label}</span>
-      <span className="text-[11.5px] font-bold text-gray-800 text-right truncate">{value || '—'}</span>
-    </div>
-  );
-}
-
 export function SchoolDashboard() {
   const navigate = useNavigate();
-  const { profile, activeSchoolId, isSuperadmin, schools } = useAuth();
-  const [school, setSchool] = useState(null);
+  const { profile, activeSchoolId } = useAuth();
+  const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [addClassOpen, setAddClassOpen] = useState(false);
 
-  useEffect(() => {
-    let alive = true;
-    if (!activeSchoolId) {
-      setSchool(null);
-      setLoading(false);
-      return undefined;
-    }
-
+  const load = useCallback(() => {
+    if (!activeSchoolId) { setData(null); setLoading(false); return; }
     setLoading(true);
-    supabase
-      .from('v_schools_overview')
-      .select('*')
-      .eq('school_id', activeSchoolId)
-      .single()
-      .then(({ data, error: err }) => {
-        if (!alive) return;
-        // RLS, not this filter, is what stops an admin reading another school —
-        // a wrong id returns no row rather than someone else's data.
-        if (err) setError('Could not load this school.');
-        else { setSchool(data); setError(''); }
-        setLoading(false);
-      });
-
-    return () => { alive = false; };
+    fetchDashboard(activeSchoolId)
+      .then((d) => { setData(d); setError(''); })
+      .catch((e) => setError(e?.message || 'Could not load this school.'))
+      .finally(() => setLoading(false));
   }, [activeSchoolId]);
 
-  // Use the whole name, not the last word: full_name carries titles like
-  // "Dr. Verma", and the surname alone reads oddly.
-  const displayName = profile?.full_name?.trim()
-    || profile?.email?.split('@')[0]
-    || 'there';
+  useEffect(load, [load]);
 
-  const seats = school?.seats_licensed ?? 0;
-  const used = school?.active_students ?? 0;
-  const seatPct = seats > 0 ? Math.min(100, Math.round((used / seats) * 100)) : null;
-  const renewalIn = daysUntil(school?.renewal_date);
-  const statusKey = String(school?.status || '').toLowerCase();
+  const school = data?.school;
+  const displayName = profile?.full_name?.trim() || profile?.email?.split('@')[0] || 'there';
+
+  const byYear = data?.byYear ?? [];
+  const byGrade = data?.byGrade ?? [];
+  const yearMax = niceMax(Math.max(0, ...byYear.map((y) => y.count)));
+  const gradeTotal = byGrade.reduce((n, g) => n + g.count, 0);
+
+  // Donut offsets accumulate, so each segment starts where the last ended.
+  let donutOffset = 0;
+  const donutSegments = byGrade.map((g, i) => {
+    const len = gradeTotal > 0 ? (g.count / gradeTotal) * DONUT_C : 0;
+    const seg = { ...g, len, offset: -donutOffset, colour: GRADE_COLOURS[i % GRADE_COLOURS.length] };
+    donutOffset += len;
+    return seg;
+  });
+
+  const newStudents = data?.addedThisWeek.students ?? 0;
+  const newTeachers = data?.addedThisWeek.teachers ?? 0;
+  const inactive = data?.inactiveTeachers ?? 0;
 
   return (
     <div className="min-h-[100dvh] bg-[#f0f4f8] max-w-[440px] mx-auto">
-      <Header title={school?.name || 'School Dashboard'} subtitle={dateStr} />
+      <Header title="School Dashboard" subtitle={dateStr} />
 
       <div className="px-4 pt-5 pb-10">
         {/* Greeting */}
@@ -121,165 +98,231 @@ export function SchoolDashboard() {
             {greeting()}, {displayName} 👋
           </h2>
           <p className="text-[12px] text-gray-500 mt-0.5">
-            {isSuperadmin
-              ? `Platform view · ${schools.length} school${schools.length === 1 ? '' : 's'} on InMind.`
-              : 'Account and roster overview for your school.'}
+            Here&apos;s what&apos;s happening at {school?.name || 'your school'} today.
           </p>
         </div>
 
-        {loading && (
-          <div className="bg-white rounded-[16px] p-8 shadow-sm border border-gray-100/50 grid place-items-center">
-            <div className="size-7 rounded-full border-[3px] border-[#1a5276]/20 border-t-[#1a5276] animate-spin" />
-          </div>
-        )}
-
-        {!loading && error && (
-          <div className="flex items-start gap-2 rounded-[16px] border border-red-200 bg-red-50 px-4 py-3">
-            <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-px" />
-            <p className="text-[12px] font-medium text-red-700 leading-snug">{error}</p>
-          </div>
-        )}
+        {loading && <LoadingCard />}
+        {!loading && error && <ErrorCard message={error} />}
 
         {!loading && !error && !school && (
           <div className="rounded-[16px] border border-gray-200 bg-white px-4 py-6 text-center">
             <p className="text-[13px] font-bold text-gray-800 mb-1">No school linked</p>
             <p className="text-[11.5px] text-gray-500 leading-relaxed">
-              This account is not attached to a school yet. Contact your InMind
-              representative.
+              This account is not attached to a school yet.
             </p>
           </div>
         )}
 
         {!loading && !error && school && (
           <>
-            {/* School identity */}
-            <div className="bg-gradient-to-br from-[#1a5276] via-[#2980b9] to-[#1a5276] rounded-[16px] p-5 shadow-lg mb-4 relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full blur-2xl -translate-y-1/2 translate-x-1/2" />
-              <div className="relative z-10">
-                <div className="flex items-start justify-between gap-3 mb-3">
-                  <div className="min-w-0">
-                    <h3 className="text-[17px] font-bold text-white leading-tight">{school.name}</h3>
-                    <p className="text-[11px] text-blue-100 mt-1">
-                      {[school.city, school.state].filter(Boolean).join(', ') || '—'}
-                    </p>
-                  </div>
-                  <span className="shrink-0 rounded-lg bg-white/20 border border-white/20 px-2.5 py-1 text-[11px] font-bold text-white tracking-wide">
-                    {school.code}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {[school.board, school.school_type, school.academic_year].filter(Boolean).map((tag) => (
-                    <span key={tag} className="rounded-full bg-white/15 border border-white/10 px-2.5 py-1 text-[10px] font-semibold text-white">
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              </div>
+            {/* Stat Cards */}
+            <div className="flex flex-col gap-3 mb-6">
+              <StatCard
+                label="Total Students"
+                value={(school.active_students ?? 0).toLocaleString('en-GB')}
+                Icon={Users}
+                sub={
+                  newStudents > 0 ? (
+                    <>
+                      <span className="text-[#27ae60] font-bold">+{newStudents}</span> added this week
+                    </>
+                  ) : (
+                    'No new students this week'
+                  )
+                }
+              />
+
+              <StatCard
+                label="Teachers"
+                value={(school.active_teachers ?? 0).toLocaleString('en-GB')}
+                Icon={GraduationCap}
+                sub={
+                  <>
+                    {inactive} inactive
+                    {newTeachers > 0 && (
+                      <>
+                        {' · '}
+                        <span className="text-[#27ae60] font-bold">+{newTeachers}</span> this week
+                      </>
+                    )}
+                  </>
+                }
+              />
+
+              <StatCard
+                label="Active Classes"
+                value={(school.class_sections ?? 0).toLocaleString('en-GB')}
+                Icon={School}
+                sub={`${byGrade.length} Grade${byGrade.length === 1 ? '' : 's'} • ${school.class_sections ?? 0} Section${(school.class_sections ?? 0) === 1 ? '' : 's'}`}
+              />
             </div>
 
-            {/* Status + stage */}
-            <div className="flex gap-3 mb-4">
-              <div className="flex-1 bg-white rounded-[16px] p-3.5 shadow-sm border border-gray-100/50">
-                <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-2">Status</p>
-                <span className={`inline-block rounded-full border px-2.5 py-1 text-[10px] font-bold capitalize ${STATUS_TONE[statusKey] || 'bg-gray-100 text-gray-600 border-gray-200'}`}>
-                  {school.status || '—'}
-                </span>
-              </div>
-              <div className="flex-1 bg-white rounded-[16px] p-3.5 shadow-sm border border-gray-100/50">
-                <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-2">Stage</p>
-                <p className="text-[13px] font-bold text-[#1a5276] leading-none pt-1">
-                  {school.implementation_stage || '—'}
-                </p>
-              </div>
-            </div>
-
-            {/* Live counts */}
-            <div className="grid grid-cols-2 gap-3 mb-4">
-              <StatCard label="Students" value={school.active_students ?? 0} sub="Active enrolments" Icon={Users} />
-              <StatCard label="Teachers" value={school.active_teachers ?? 0} sub="Active staff" Icon={GraduationCap} />
-              <StatCard label="Sections" value={school.class_sections ?? 0} sub="Class sections" Icon={Layers} />
-              <StatCard label="Admins" value={school.admin_count ?? 0} sub="Console accounts" Icon={ShieldCheck} />
-            </div>
-
-            {/* Seat utilisation — replaces the invented enrolment chart. This is
-                the one ratio the schema can actually support today. */}
+            {/* Enrollment Growth */}
             <div className="bg-white rounded-[16px] p-5 shadow-sm border border-gray-100/50 mb-4">
-              <div className="flex items-baseline justify-between mb-1">
-                <h3 className="text-[14px] font-bold text-gray-900">Seat Utilisation</h3>
-                <p className="text-[12px] font-bold text-[#1a5276]">
-                  {used} / {seats || '—'}
-                </p>
-              </div>
-              <p className="text-[10px] text-gray-400 mb-4">
-                Active students against the licensed seat count
+              <h3 className="text-[14px] font-bold text-gray-900 mb-0.5">Enrollment Growth</h3>
+              <p className="text-[10px] text-gray-400 mb-6">
+                {byYear.length === 0
+                  ? 'No enrolments recorded'
+                  : byYear.length === 1
+                    ? byYear[0].label
+                    : `${byYear[0].label} – ${byYear[byYear.length - 1].label}`}
               </p>
-              {seatPct === null ? (
-                <p className="text-[11px] text-gray-400">No seat licence recorded.</p>
+
+              {byYear.length === 0 ? (
+                <p className="text-[11px] text-gray-400 py-6 text-center">
+                  Enrolments appear here once students are imported.
+                </p>
+              ) : (
+                <div className="relative">
+                  {/* Y-axis labels */}
+                  <div className="absolute left-0 top-0 h-[140px] flex flex-col justify-between text-[8px] text-gray-400 font-medium pr-2">
+                    {Array.from({ length: 6 }, (_, i) => (
+                      <span key={i}>{(yearMax - i * (yearMax / 5)).toLocaleString('en-GB')}</span>
+                    ))}
+                  </div>
+
+                  {/* Chart area */}
+                  <div className="ml-8">
+                    <div className="relative h-[140px] border-b border-gray-100">
+                      {[0, 1, 2, 3, 4].map((i) => (
+                        <div key={i} className="absolute w-full h-px bg-gray-100" style={{ top: `${i * 25}%` }} />
+                      ))}
+
+                      <div className="absolute bottom-0 left-0 right-0 flex items-end justify-between gap-2 px-2">
+                        {byYear.map((y, i) => (
+                          <div key={y.label} className="flex-1 flex flex-col items-center">
+                            <div
+                              className="w-full rounded-t-md transition-all"
+                              style={{
+                                height: `${(y.count / yearMax) * 100}%`,
+                                backgroundColor: i % 2 === 0 ? '#2980b9' : '#1a5276',
+                                minHeight: '8px',
+                              }}
+                              title={`${y.label}: ${y.count}`}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* X-axis labels */}
+                    <div className="flex justify-between px-2 mt-2">
+                      {byYear.map((y) => (
+                        <span key={y.label} className="text-[8px] text-gray-400 font-medium flex-1 text-center">
+                          {y.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {byYear.length > 0 && byYear.length < 2 && (
+                <p className="text-[10px] text-gray-400 mt-4 leading-relaxed">
+                  Growth trends appear as more academic years are added.
+                </p>
+              )}
+            </div>
+
+            {/* Students by Grade */}
+            <div className="bg-white rounded-[16px] p-5 shadow-sm border border-gray-100/50 mb-4">
+              <h3 className="text-[14px] font-bold text-gray-900 mb-0.5">Students by Grade</h3>
+              <p className="text-[10px] text-gray-400 mb-6">
+                {byGrade.length === 0
+                  ? 'No active students'
+                  : `Distribution across ${byGrade.length} grade${byGrade.length === 1 ? '' : 's'}`}
+              </p>
+
+              {byGrade.length === 0 ? (
+                <p className="text-[11px] text-gray-400 py-6 text-center">
+                  Grades appear here once students are imported.
+                </p>
               ) : (
                 <>
-                  <div className="h-[7px] bg-gray-100 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${seatPct >= 100 ? 'bg-[#e74c3c]' : 'bg-gradient-to-r from-[#1a5276] to-[#2980b9]'}`}
-                      style={{ width: `${Math.max(seatPct, 2)}%` }}
-                    />
+                  <div className="flex justify-center mb-4">
+                    <div className="relative size-[150px]">
+                      <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
+                        <circle cx="50" cy="50" r={DONUT_R} fill="none" stroke="#f3f4f6" strokeWidth="14" />
+                        {donutSegments.map((seg) => (
+                          <circle
+                            key={seg.label}
+                            cx="50" cy="50" r={DONUT_R}
+                            fill="none"
+                            stroke={seg.colour}
+                            strokeWidth="14"
+                            strokeDasharray={`${seg.len} ${DONUT_C - seg.len}`}
+                            strokeDashoffset={seg.offset}
+                          />
+                        ))}
+                      </svg>
+                      <div className="absolute inset-0 grid place-items-center">
+                        <div className="text-center">
+                          <p className="text-[20px] font-bold text-[#1a5276] leading-none">{gradeTotal}</p>
+                          <p className="text-[8px] text-gray-400 font-medium mt-0.5">students</p>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <p className="text-[10px] text-gray-500 mt-2">
-                    {seatPct}% used · {Math.max(seats - used, 0)} seats remaining
-                  </p>
+
+                  <div className="flex flex-wrap justify-center gap-x-4 gap-y-2">
+                    {donutSegments.map((seg) => (
+                      <div key={seg.label} className="flex items-center gap-1.5">
+                        <div className="size-2 rounded-full" style={{ backgroundColor: seg.colour }} />
+                        <span className="text-[9px] text-gray-500 font-medium">
+                          Grade {seg.label} ({seg.count})
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </>
               )}
             </div>
 
-            {/* Licence */}
-            <div className="bg-white rounded-[16px] p-5 shadow-sm border border-gray-100/50 mb-4">
-              <div className="flex items-center gap-2 mb-3">
-                <CalendarClock className="w-4 h-4 text-[#1a5276]" />
-                <h3 className="text-[14px] font-bold text-gray-900">Licence</h3>
-              </div>
-              <DetailRow label="Plan" value={school.plan} />
-              <DetailRow label="Contract start" value={formatDate(school.contract_start_date)} />
-              <DetailRow
-                label="Renewal"
-                value={
-                  renewalIn === null
-                    ? '—'
-                    : `${formatDate(school.renewal_date)}${renewalIn >= 0 ? ` · in ${renewalIn} days` : ' · overdue'}`
-                }
-              />
-              <DetailRow label="Activated" value={formatDate(school.activated_at)} />
-            </div>
-
-            {/* Navigation shortcuts. These go to existing screens — nothing on
-                this page creates records yet (that arrives with the importer). */}
-            <div>
-              <h3 className="text-[14px] font-bold text-gray-900 mb-0.5">Manage</h3>
-              <p className="text-[10px] text-gray-400 mb-4">Jump to the roster screens</p>
+            {/* Quick Actions */}
+            <div className="mb-4">
+              <h3 className="text-[14px] font-bold text-gray-900 mb-0.5">Quick Actions</h3>
+              <p className="text-[10px] text-gray-400 mb-4">Frequently used administrative tasks</p>
 
               <div className="flex flex-col gap-3">
-                {[
-                  { label: 'Teachers & Classes', sub: 'Faculty and section assignments', to: '/teachers', Icon: Users },
-                  { label: 'Class Dashboard', sub: 'Grades, sections and students', to: '/classes', Icon: School },
-                ].map(({ label, sub, to, Icon }) => (
-                  <button
-                    key={to}
-                    onClick={() => navigate(to)}
-                    className="bg-white rounded-[16px] p-4 shadow-sm border border-gray-100/50 flex items-center gap-4 hover:border-[#2980b9]/30 transition-colors text-left"
-                  >
-                    <div className="size-10 rounded-xl bg-[#e8f4fc] grid place-items-center shrink-0">
-                      <Icon className="w-5 h-5 text-[#1a5276]" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[13px] font-bold text-gray-900">{label}</p>
-                      <p className="text-[10px] text-gray-500 truncate">{sub}</p>
-                    </div>
-                    <ArrowRight className="w-4 h-4 text-gray-300 shrink-0" />
-                  </button>
-                ))}
+                <button
+                  onClick={() => navigate('/import?kind=teachers')}
+                  className="bg-white rounded-[16px] p-4 shadow-sm border border-gray-100/50 flex items-center gap-4 hover:border-[#2980b9]/30 transition-colors text-left"
+                >
+                  <div className="size-10 rounded-xl bg-[#e8f4fc] grid place-items-center shrink-0">
+                    <UserPlus className="w-5 h-5 text-[#1a5276]" />
+                  </div>
+                  <div>
+                    <p className="text-[13px] font-bold text-gray-900">Add Teacher</p>
+                    <p className="text-[10px] text-gray-500">Register new staff</p>
+                  </div>
+                </button>
+
+                <button
+                  onClick={() => setAddClassOpen(true)}
+                  className="bg-white rounded-[16px] p-4 shadow-sm border border-gray-100/50 flex items-center gap-4 hover:border-[#2980b9]/30 transition-colors text-left"
+                >
+                  <div className="size-10 rounded-xl bg-[#e8f4fc] grid place-items-center shrink-0">
+                    <PlusCircle className="w-5 h-5 text-[#1a5276]" />
+                  </div>
+                  <div>
+                    <p className="text-[13px] font-bold text-gray-900">Add Class</p>
+                    <p className="text-[10px] text-gray-500">Create new section</p>
+                  </div>
+                </button>
               </div>
             </div>
           </>
         )}
       </div>
+
+      <CreateSectionModal
+        isOpen={addClassOpen}
+        onClose={() => setAddClassOpen(false)}
+        schoolId={activeSchoolId}
+        school={school}
+        onCreated={load}
+      />
     </div>
   );
 }

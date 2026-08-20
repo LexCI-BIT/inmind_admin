@@ -15,7 +15,7 @@ import {
   Download, Upload, AlertTriangle, AlertCircle, CheckCircle2,
   ArrowLeft, History, Users, GraduationCap,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
   weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
@@ -34,7 +34,13 @@ export function Import() {
   const { activeSchool, activeSchoolId, profile } = useAuth();
   const roster = useRoster();
 
-  const [kind, setKind] = useState('students');
+  // /import?kind=teachers lets the dashboard's Add Teacher action land
+  // directly on the teacher template instead of the default students one.
+  const [searchParams] = useSearchParams();
+  const requestedKind = searchParams.get('kind');
+  const [kind, setKind] = useState(
+    requestedKind && KINDS[requestedKind] ? requestedKind : 'students'
+  );
   const [step, setStep] = useState('choose');   // choose | preview | done
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
