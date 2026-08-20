@@ -1,5 +1,5 @@
 import { supabase, SUPABASE_URL } from './supabase';
-import { KINDS } from './importSpec';
+import { KINDS, validateRows, summarise } from './importSpec';
 
 /** Identifiers already taken at this school, upper-cased for comparison. */
 export async function fetchExistingIdentifiers(kindKey, schoolId) {
@@ -134,4 +134,49 @@ export async function fetchBatches(schoolId, limit = 10) {
 
   if (error) throw error;
   return data ?? [];
+}
+
+/** Hard cap on one upload. Stated in the UI, so it has to be enforced. */
+export const MAX_IMPORT_ROWS = 500;
+
+/**
+ * Single-student add, routed through the import pipeline.
+ *
+ * The browser holds the anon key and cannot create auth users, so every
+ * account has to be born in commit-import regardless. Rather than build a
+ * second creation path, a manual entry becomes a one-row batch: same
+ * validation, same staging rows, same audit entry, same credential slip.
+ */
+export async function createStudentManually({ schoolId, createdBy, row, context }) {
+  const validated = validateRows('students', [row], context);
+  const summary = summarise(validated);
+
+  if (summary.errorRows > 0) {
+    return { ok: false, errors: validated[0].errors, warnings: validated[0].warnings };
+  }
+
+  const batch = await createBatch({
+    schoolId,
+    kind: 'students',
+    filename: 'manual entry',
+    createdBy,
+    totalRows: 1,
+  });
+
+  try {
+    await insertRows(batch.id, validated);
+    await markPreviewed(batch.id, summary);
+  } catch (err) {
+    await cancelBatch(batch.id);
+    throw err;
+  }
+
+  const response = await commitImport(batch.id);
+
+  if (!response.created_count) {
+    const reason = response.failed?.[0]?.error || 'The account could not be created.';
+    return { ok: false, errors: [reason], warnings: validated[0].warnings };
+  }
+
+  return { ok: true, response, warnings: validated[0].warnings };
 }

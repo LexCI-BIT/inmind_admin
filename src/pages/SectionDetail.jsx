@@ -2,15 +2,18 @@ import { useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Header } from '../components/Header';
 import { FilterStudentsModal } from '../components/modals/FilterStudentsModal';
+import { AddStudentsModal } from '../components/modals/AddStudentsModal';
+import { AddStudentModal } from '../components/modals/AddStudentModal';
 import {
   LoadingCard, ErrorCard, EmptyCard, Breadcrumb, formatDate,
   StatusPill, CredentialPill, LoginId,
 } from '../components/ui';
 import { useRoster } from '../lib/useRoster';
+import { useAuth } from '../lib/AuthContext';
 import { credentialState, byText, sectionKey } from '../lib/queries';
 import {
   Users, CalendarClock, Filter, Search, UserCircle2, AlertTriangle,
-  KeyRound, DoorOpen, Armchair, Activity, Zap, TrendingDown,
+  KeyRound, DoorOpen, Armchair, Activity, Zap, TrendingDown, Plus,
 } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
@@ -80,9 +83,12 @@ function attendanceTone(pct) {
 export function SectionDetail() {
   const { gradeId, sectionId } = useParams();
   const navigate = useNavigate();
-  const { loading, error, data } = useRoster();
+  const { loading, error, data, reload } = useRoster();
+  const { activeSchoolId, activeSchool, profile } = useAuth();
 
   const [filterOpen, setFilterOpen] = useState(false);
+  const [addChooserOpen, setAddChooserOpen] = useState(false);
+  const [addStudentOpen, setAddStudentOpen] = useState(false);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [search, setSearch] = useState('');
 
@@ -318,11 +324,22 @@ export function SectionDetail() {
               </button>
             </div>
 
-            <div className="flex items-baseline justify-between mb-3">
-              <h3 className="text-[14px] font-bold text-gray-900">Student List</h3>
-              <p className="text-[10px] text-gray-500 font-medium">
-                Showing {visible.length} of {rows.length}
-              </p>
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <div className="min-w-0">
+                <h3 className="text-[14px] font-bold text-gray-900 leading-tight">Student List</h3>
+                <p className="text-[10px] text-gray-500 font-medium mt-0.5">
+                  {rows.length} student{rows.length === 1 ? '' : 's'} enrolled in this section
+                  {visible.length !== rows.length ? ` · showing ${visible.length}` : ''}
+                </p>
+              </div>
+              <button
+                onClick={() => setAddChooserOpen(true)}
+                aria-label="Add students"
+                title="Add students"
+                className="shrink-0 size-9 rounded-xl bg-[#0e3a56] hover:bg-[#1a5276] grid place-items-center text-white transition-colors shadow-sm"
+              >
+                <Plus className="w-4 h-4" strokeWidth={3} />
+              </button>
             </div>
 
             {rows.length === 0 ? (
@@ -386,6 +403,25 @@ export function SectionDetail() {
         onApply={setFilters}
         config={filters}
         statuses={statuses}
+      />
+
+      <AddStudentsModal
+        isOpen={addChooserOpen}
+        onClose={() => setAddChooserOpen(false)}
+        schoolCode={activeSchool?.code}
+        onAddManually={() => setAddStudentOpen(true)}
+      />
+
+      <AddStudentModal
+        isOpen={addStudentOpen}
+        onClose={() => setAddStudentOpen(false)}
+        schoolId={activeSchoolId}
+        school={activeSchool}
+        sections={data?.sections ?? []}
+        profileId={profile?.id}
+        defaultGrade={gradeId}
+        defaultSection={sectionId}
+        onCreated={reload}
       />
     </div>
   );

@@ -9,7 +9,7 @@ import { KINDS, validateRows, summarise } from '../lib/importSpec';
 import { downloadTemplate, parseFile } from '../lib/importXlsx';
 import {
   fetchExistingIdentifiers, createBatch, insertRows,
-  markPreviewed, cancelBatch, commitImport, fetchBatches,
+  markPreviewed, cancelBatch, commitImport, fetchBatches, MAX_IMPORT_ROWS,
 } from '../lib/importApi';
 import {
   Download, Upload, AlertTriangle, AlertCircle, CheckCircle2,
@@ -129,6 +129,13 @@ export function Import() {
       const parsed = await parseFile(file, kind);
       if (parsed.rows.length === 0) {
         throw new Error('That file has a header row but no data rows.');
+      }
+      if (parsed.rows.length > MAX_IMPORT_ROWS) {
+        throw new Error(
+          `That file has ${parsed.rows.length} rows. Split it into uploads of ` +
+          `${MAX_IMPORT_ROWS} or fewer — the commit creates one account per row and ` +
+          'a very long run risks timing out part-way.'
+        );
       }
       if (parsed.missingColumns.length) {
         throw new Error(

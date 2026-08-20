@@ -188,6 +188,14 @@ export function validateRow(kind, row, context) {
     }
   }
 
+  // Blank optional fields become null rather than "". The edge function writes
+  // raw straight into the column with `?? null`, which does not catch an empty
+  // string, so without this a skipped roll number lands as '' and every later
+  // `is null` check on it silently misses.
+  for (const key of Object.keys(out)) {
+    if (typeof out[key] === 'string' && out[key].trim() === '') out[key] = null;
+  }
+
   return { errors, warnings, normalised: out };
 }
 
