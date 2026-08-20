@@ -1,12 +1,20 @@
+import { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Header } from '../components/Header';
+import { EditStudentModal } from '../components/modals/EditStudentModal';
+import { MoveSectionModal } from '../components/modals/MoveSectionModal';
 import {
   LoadingCard, ErrorCard, EmptyCard, formatDate,
   StatusPill, CredentialPill, LoginId,
 } from '../components/ui';
+import { useAuth } from '../lib/AuthContext';
 import { useRoster } from '../lib/useRoster';
 import { credentialState } from '../lib/queries';
-import { ChevronLeft, KeyRound, UserCircle2, Users, Lock } from 'lucide-react';
+import { fetchStudentDetail, programmeDayFor } from '../lib/studentAdmin';
+import {
+  ChevronLeft, KeyRound, UserCircle2, Users, Lock, Pencil, ArrowLeftRight,
+  Activity, History, GraduationCap, Mail, Phone,
+} from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
   weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
@@ -23,26 +31,64 @@ function Row({ label, value, mono = false }) {
   );
 }
 
-function Card({ title, Icon, children }) {
+function Card({ title, Icon, action, children }) {
   return (
     <div className="bg-white rounded-[16px] p-5 shadow-sm border border-gray-100/50 mb-4">
-      <div className="flex items-center gap-2 mb-2">
-        <Icon className="w-4 h-4 text-[#1a5276]" />
-        <h3 className="text-[14px] font-bold text-gray-900">{title}</h3>
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="flex items-center gap-2">
+          <Icon className="w-4 h-4 text-[#1a5276]" />
+          <h3 className="text-[14px] font-bold text-gray-900">{title}</h3>
+        </div>
+        {action}
       </div>
       {children}
     </div>
   );
 }
 
+function attendanceTone(pct) {
+  if (pct === null || pct === undefined) return 'text-gray-400';
+  if (pct >= 80) return 'text-[#1e8449]';
+  if (pct >= 40) return 'text-[#b9770e]';
+  return 'text-[#b03a2e]';
+}
+
 export function StudentProfile() {
   const { gradeId, sectionId, studentId } = useParams();
   const navigate = useNavigate();
-  const { loading, error, data } = useRoster();
+  const { activeSchoolId, activeSchool } = useAuth();
+  const roster = useRoster();
 
-  const student = (data?.students ?? []).find((s) => String(s.id) === String(studentId));
-  const credential = student ? credentialState(data?.credentials?.get(student.user_id)) : null;
-  const cred = student ? data?.credentials?.get(student.user_id) : null;
+  const [student, setStudent] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [editOpen, setEditOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
+
+  const load = useCallback(() => {
+    if (!activeSchoolId) { setLoading(false); return; }
+    setLoading(true);
+    fetchStudentDetail({ schoolId: activeSchoolId, studentId })
+      .then((s) => { setStudent(s); setError(''); })
+      .catch((e) => setError(e?.message || 'Could not load this student.'))
+      .finally(() => setLoading(false));
+  }, [activeSchoolId, studentId]);
+
+  useEffect(load, [load]);
+
+  const sections = roster.data?.sections ?? [];
+  const currentSection = sections.find(
+    (s) => String(s.class_name) === String(student?.class_name)
+      && String(s.section) === String(student?.section)
+  ) ?? null;
+  const day = programmeDayFor(currentSection?.cohort);
+
+  const credential = student ? credentialState(student.credential) : null;
+  const pct = student?.attendance?.attendance_pct ?? null;
+
+  const backTo = `/classes/${encodeURIComponent(gradeId)}/${encodeURIComponent(sectionId)}`;
+
+  const afterChange = () => { load(); roster.reload(); };
 
   return (
     <div className="min-h-[100dvh] bg-[#f0f4f8] max-w-[440px] mx-auto relative pb-10">
@@ -50,7 +96,7 @@ export function StudentProfile() {
 
       <div className="px-4 pt-4 pb-2">
         <button
-          onClick={() => navigate(`/classes/${encodeURIComponent(gradeId)}/${encodeURIComponent(sectionId)}`)}
+          onClick={() => navigate(backTo)}
           className="flex items-center gap-1.5 text-[12px] font-bold text-[#2980b9] hover:text-[#1a5276] transition-colors bg-white px-3 py-1.5 rounded-lg w-fit shadow-sm border border-gray-100"
         >
           <ChevronLeft className="w-4 h-4" /> Back to Section {sectionId}
@@ -80,13 +126,103 @@ export function StudentProfile() {
                 <div className="flex items-center gap-2 mb-4 flex-wrap justify-center">
                   <span className="text-[12px] text-white/80 font-medium">Roll {student.roll_number || '—'}</span>
                   <span className="w-1 h-1 rounded-full bg-white/30" />
-                  <span className="text-[12px] text-white/80 font-medium">
-                    Grade {student.class_name ?? '—'} · {student.section ?? '—'}
+                  <span className="text-[12px] font-bold text-white">
+                    Grade {student.class_name ?? '—'} · Section {student.section ?? '—'}
                   </span>
                 </div>
                 <StatusPill status={student.status} />
               </div>
             </div>
+
+            {/* Actions */}
+            <div className="flex gap-3 mb-4">
+              <button
+                onClick={() => setEditOpen(true)}
+                className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#1a5276] hover:bg-[#154360] py-2.5 text-[12.5px] font-bold text-white transition-colors shadow-sm"
+              >
+                <Pencil className="w-3.5 h-3.5" /> Edit details
+              </button>
+              <button
+                onClick={() => setMoveOpen(true)}
+                className="flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white py-2.5 text-[12.5px] font-bold text-[#1a5276] hover:bg-[#e8f4fc] transition-colors shadow-sm"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" /> Move section
+              </button>
+            </div>
+
+            {/* Current placement */}
+            <Card title="Current Placement" Icon={GraduationCap}>
+              <Row label="Grade" value={student.class_name} />
+              <Row label="Section" value={student.section} />
+              <Row
+                label="Programme start"
+                value={currentSection?.cohort
+                  ? formatDate(currentSection.cohort.programme_start_date)
+                  : 'No cohort — content cannot resolve'}
+              />
+              <Row
+                label="Programme day"
+                value={day === null ? '—' : day < 1 ? `Starts in ${1 - day} days` : `Day ${day}`}
+              />
+            </Card>
+
+            {/* Attendance — app participation only */}
+            <Card title="Attendance" Icon={Activity}>
+              {student.attendance ? (
+                <>
+                  <div className="flex items-baseline gap-2 mb-1">
+                    <span className={`text-[28px] font-bold leading-none ${attendanceTone(pct)}`}>
+                      {pct === null ? '—' : `${pct}%`}
+                    </span>
+                    <span className="text-[11px] text-gray-400">
+                      {student.attendance.days_present} of {student.attendance.school_days} school days
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-gray-400 mb-2">
+                    Last 30 days · last seen {formatDate(student.attendance.last_seen)}
+                  </p>
+                  <div className="h-[4px] bg-gray-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-[#1a5276] rounded-full" style={{ width: `${pct ?? 0}%` }} />
+                  </div>
+                  <p className="text-[9.5px] text-gray-400 leading-relaxed mt-2">
+                    Days the student opened the app. Nothing about what they wrote or answered.
+                  </p>
+                </>
+              ) : (
+                <p className="text-[11px] text-gray-400">No participation recorded yet.</p>
+              )}
+            </Card>
+
+            {/* Enrolment history */}
+            <Card title="Enrolment History" Icon={History}>
+              {student.enrollments.length === 0 ? (
+                <p className="text-[11px] text-gray-400">No enrolment records.</p>
+              ) : (
+                student.enrollments.map((e) => (
+                  <div
+                    key={e.academic_year}
+                    className="flex items-center justify-between gap-3 py-2.5 border-b border-gray-100 last:border-0"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[12px] font-bold text-gray-800">{e.academic_year}</p>
+                      <p className="text-[10px] text-gray-400">
+                        Roll {e.roll_number || '—'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[11.5px] font-bold text-[#1a5276]">
+                        Grade {e.grade} · {e.section}
+                      </span>
+                      {e.is_current && (
+                        <span className="rounded-full border border-[#a9dfbf] bg-[#eafaf1] px-2 py-0.5 text-[9px] font-bold text-[#1e8449]">
+                          Current
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </Card>
 
             {/* Login */}
             <Card title="Login" Icon={KeyRound}>
@@ -98,35 +234,34 @@ export function StudentProfile() {
                 <span className="text-[11px] text-gray-500 shrink-0">One-time code</span>
                 <CredentialPill state={credential} />
               </div>
-              <Row label="Issued" value={cred ? formatDate(cred.issued_at) : '—'} />
-              <Row label="Expires" value={cred ? formatDate(cred.expires_at) : '—'} />
-              <Row label="Redeemed" value={cred?.redeemed_at ? formatDate(cred.redeemed_at) : '—'} />
-              <p className="text-[10px] text-gray-400 leading-relaxed mt-2">
-                Only a hash of the code is stored. The plaintext exists once, in the
-                import response, and cannot be retrieved here.
-              </p>
-            </Card>
-
-            {/* Enrolment */}
-            <Card title="Enrolment" Icon={UserCircle2}>
               <Row label="Admission number" value={student.admission_number} mono />
-              <Row label="Roll number" value={student.roll_number} mono />
-              <Row label="Class" value={student.class_name} />
-              <Row label="Section" value={student.section} />
-              <Row label="Email" value={student.email} />
-              <Row label="Date of birth" value={student.date_of_birth ? formatDate(student.date_of_birth) : '—'} />
-              <Row label="Gender" value={student.gender} />
-              <Row label="Preferred language" value={student.preferred_language} />
+              <Row label="Expires" value={student.credential ? formatDate(student.credential.expires_at) : '—'} />
+              <Row label="Redeemed" value={student.credential?.redeemed_at ? formatDate(student.credential.redeemed_at) : '—'} />
             </Card>
 
-            {/* Guardian */}
+            {/* Parent */}
             <Card title="Parent / Guardian" Icon={Users}>
-              <Row label="Name" value={student.parents_name} />
-              <Row label="Mobile" value={student.parents_phone} mono />
+              {student.parent ? (
+                <>
+                  <Row label="Name" value={student.parent.full_name} />
+                  <Row label="Mobile" value={student.parent.phone_number} mono />
+                  <Row label="Contact email" value={student.parent.contact_email} />
+                  {student.siblings.length > 0 && (
+                    <p className="text-[10px] text-[#b9770e] leading-relaxed mt-2">
+                      Also linked to{' '}
+                      {student.siblings.map((s) => s.full_name || 'an unnamed student').join(', ')} —
+                      one account for the family.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-[11px] text-gray-400 leading-relaxed">
+                  No parent account linked. This student was created without a guardian name.
+                </p>
+              )}
             </Card>
 
-            {/* Explicit boundary, so the absence reads as a decision rather
-                than a screen someone forgot to finish. */}
+            {/* Boundary */}
             <div className="rounded-[16px] border border-gray-200 bg-white p-4 flex items-start gap-3">
               <div className="size-9 rounded-xl bg-gray-100 grid place-items-center shrink-0">
                 <Lock className="w-4 h-4 text-gray-400" />
@@ -137,13 +272,30 @@ export function StudentProfile() {
                 </p>
                 <p className="text-[10.5px] text-gray-500 leading-relaxed">
                   Trait scores, behaviour metrics, check-ins and reflections belong to the
-                  student and their teacher. Administrators manage accounts only.
+                  student and their teacher. Attendance above is app usage only.
                 </p>
               </div>
             </div>
           </>
         )}
       </div>
+
+      <EditStudentModal
+        isOpen={editOpen}
+        onClose={() => setEditOpen(false)}
+        student={student}
+        onSaved={afterChange}
+      />
+
+      <MoveSectionModal
+        isOpen={moveOpen}
+        onClose={() => setMoveOpen(false)}
+        student={student}
+        sections={sections}
+        schoolId={activeSchoolId}
+        academicYear={activeSchool?.academic_year}
+        onMoved={afterChange}
+      />
     </div>
   );
 }
