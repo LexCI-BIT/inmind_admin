@@ -4,7 +4,7 @@ import { Header } from '../components/Header';
 import { LoadingCard, ErrorCard, EmptyCard, Breadcrumb, formatDate } from '../components/ui';
 import { useRoster } from '../lib/useRoster';
 import { useAuth } from '../lib/AuthContext';
-import { AddSectionModal } from '../components/modals/AddSectionModal';
+import { CreateSectionModal } from '../components/modals/CreateSectionModal';
 import { Users, CalendarClock, UserCircle2, AlertTriangle, Plus } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
@@ -181,12 +181,13 @@ export function GradeSections() {
         </div>
       </div>
 
-      <AddSectionModal
+      <CreateSectionModal
         isOpen={addOpen}
         onClose={() => setAddOpen(false)}
         schoolId={activeSchoolId}
-        gradeNum={gradeId}
-        academicYear={sections[0]?.cohort?.academic_year || activeSchool?.academic_year}
+        school={activeSchool}
+        sections={data?.sections ?? []}
+        fixedGrade={gradeId}
         onCreated={reload}
       />
     </div>

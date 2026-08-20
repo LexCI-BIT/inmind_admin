@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Header } from '../components/Header';
 import { CreateSectionModal } from '../components/modals/CreateSectionModal';
 import { EditTeacherModal } from '../components/modals/EditTeacherModal';
+import { AddTeacherModal } from '../components/modals/AddTeacherModal';
 import {
   LoadingCard, ErrorCard, EmptyCard, Breadcrumb, formatDate, StatusPill,
 } from '../components/ui';
@@ -68,11 +69,12 @@ function FieldCell({ label, children }) {
 export function TeacherManagement() {
   const navigate = useNavigate();
   const { loading, error, data, reload } = useRoster();
-  const { activeSchoolId, activeSchool } = useAuth();
+  const { activeSchoolId, activeSchool, profile } = useAuth();
 
   const [activeTab, setActiveTab] = useState('Teachers');
   const [search, setSearch] = useState('');
   const [addClassOpen, setAddClassOpen] = useState(false);
+  const [addTeacherOpen, setAddTeacherOpen] = useState(false);
   const [editing, setEditing] = useState(null);
 
   const teachers = data?.teachers ?? EMPTY;
@@ -121,7 +123,7 @@ export function TeacherManagement() {
               <Plus className="w-3.5 h-3.5" /> Class
             </button>
             <button
-              onClick={() => navigate('/import?kind=teachers')}
+              onClick={() => setAddTeacherOpen(true)}
               className="flex items-center gap-1 px-2.5 py-2 bg-[#0e3a56] hover:bg-[#1a5276] text-white rounded-lg text-[11px] font-bold transition-colors shadow-sm"
             >
               <UserPlus className="w-3.5 h-3.5" /> Teacher
@@ -364,6 +366,7 @@ export function TeacherManagement() {
         onClose={() => setAddClassOpen(false)}
         schoolId={activeSchoolId}
         school={activeSchool}
+        sections={sections}
         onCreated={reload}
       />
 
@@ -375,6 +378,17 @@ export function TeacherManagement() {
         sections={sections}
         academicYear={activeSchool?.academic_year}
         onSaved={reload}
+      />
+
+      <AddTeacherModal
+        isOpen={addTeacherOpen}
+        onClose={() => setAddTeacherOpen(false)}
+        schoolId={activeSchoolId}
+        school={activeSchool}
+        sections={sections}
+        teachers={teachers}
+        profileId={profile?.id}
+        onCreated={reload}
       />
     </div>
   );

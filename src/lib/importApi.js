@@ -140,15 +140,15 @@ export async function fetchBatches(schoolId, limit = 10) {
 export const MAX_IMPORT_ROWS = 500;
 
 /**
- * Single-student add, routed through the import pipeline.
+ * Single-record add, routed through the import pipeline.
  *
  * The browser holds the anon key and cannot create auth users, so every
  * account has to be born in commit-import regardless. Rather than build a
  * second creation path, a manual entry becomes a one-row batch: same
  * validation, same staging rows, same audit entry, same credential slip.
  */
-export async function createStudentManually({ schoolId, createdBy, row, context }) {
-  const validated = validateRows('students', [row], context);
+export async function createRecordManually({ kind, schoolId, createdBy, row, context }) {
+  const validated = validateRows(kind, [row], context);
   const summary = summarise(validated);
 
   if (summary.errorRows > 0) {
@@ -157,7 +157,7 @@ export async function createStudentManually({ schoolId, createdBy, row, context 
 
   const batch = await createBatch({
     schoolId,
-    kind: 'students',
+    kind,
     filename: 'manual entry',
     createdBy,
     totalRows: 1,
@@ -180,3 +180,6 @@ export async function createStudentManually({ schoolId, createdBy, row, context 
 
   return { ok: true, response, warnings: validated[0].warnings };
 }
+
+export const createStudentManually = (args) => createRecordManually({ ...args, kind: 'students' });
+export const createTeacherManually = (args) => createRecordManually({ ...args, kind: 'teachers' });

@@ -1,52 +1,86 @@
-import { useEffect, useState } from 'react';
-import { X, PlusCircle, CalendarClock, AlertCircle } from 'lucide-react';
-import { createSection, fetchExistingSections } from '../../lib/sections';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  X, Plus, Check, DoorOpen, Users, ChevronDown, AlertCircle, Info,
+  CalendarClock, UserCircle2,
+} from 'lucide-react';
+import {
+  createSection, fetchExistingSections, assignClassTeacher, fetchAssignableTeachers,
+} from '../../lib/sections';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
+const NEW_GRADE = '__new__';
 
 /**
- * Creates a section by inserting its cohort row.
+ * Add a New Class — the single section-creation form, used from the
+ * dashboard, the teachers screen and inside a grade.
  *
- * programme_start_date is a first-class field here, not a hidden default: it
- * decides which day of the programme the class is served, so an admin picking
- * the wrong date silently puts a whole class on the wrong content.
+ * `fixedGrade` locks the grade when the form is opened from within one, so
+ * the same component serves both entry points instead of a near-duplicate.
  */
-export function CreateSectionModal({ isOpen, onClose, schoolId, school, onCreated }) {
-  const [className, setClassName] = useState('');
+export function CreateSectionModal({
+  isOpen, onClose, schoolId, school, sections, fixedGrade = null, onCreated,
+}) {
+  const [gradeChoice, setGradeChoice] = useState('');
+  const [newGrade, setNewGrade] = useState('');
   const [section, setSection] = useState('');
+  const [room, setRoom] = useState('');
+  const [capacity, setCapacity] = useState('');
+  const [teacherId, setTeacherId] = useState('');
   const [startDate, setStartDate] = useState(todayIso());
-  const [academicYear, setAcademicYear] = useState('');
+  const [teachers, setTeachers] = useState([]);
   const [existing, setExisting] = useState(new Set());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const grades = useMemo(
+    () => [...new Set((sections ?? []).map((s) => s.class_name).filter(Boolean))]
+      .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true })),
+    [sections]
+  );
 
   useEffect(() => {
     if (!isOpen) return;
-    setClassName('');
+    setGradeChoice(fixedGrade ?? '');
+    setNewGrade('');
     setSection('');
+    setRoom('');
+    setCapacity('');
+    setTeacherId('');
     setStartDate(todayIso());
-    setAcademicYear(school?.academic_year ?? '');
     setError('');
+    setNotice('');
     fetchExistingSections(schoolId).then(setExisting).catch(() => setExisting(new Set()));
-  }, [isOpen, schoolId, school?.academic_year]);
+    fetchAssignableTeachers(schoolId).then(setTeachers).catch(() => setTeachers([]));
+  }, [isOpen, schoolId, fixedGrade]);
 
   if (!isOpen) return null;
+
+  const grade = fixedGrade ?? (gradeChoice === NEW_GRADE ? newGrade.trim() : gradeChoice);
+
+  const dayNumber = (() => {
+    const start = new Date(`${startDate}T00:00:00`);
+    if (Number.isNaN(start.getTime())) return null;
+    return Math.floor((new Date(new Date().toDateString()) - start) / 86400000) + 1;
+  })();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (submitting) return;
     setError('');
+    setNotice('');
 
-    if (!className.trim() || !section.trim()) {
-      setError('Enter both a class and a section.');
+    const name = section.trim();
+    if (!grade) { setError('Choose a grade.'); return; }
+    if (!name) { setError('Enter a section name.'); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) { setError('Choose a programme start date.'); return; }
+    if (existing.has(`${grade}|${name}`.toLowerCase())) {
+      setError(`Grade ${grade} section ${name} already exists.`);
       return;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
-      setError('Choose a programme start date.');
-      return;
-    }
-    if (existing.has(`${className.trim()}|${section.trim()}`.toLowerCase())) {
-      setError(`Grade ${className.trim()} section ${section.trim()} already exists.`);
+    const seats = capacity.trim() === '' ? null : Number(capacity);
+    if (seats !== null && (!Number.isInteger(seats) || seats < 1)) {
+      setError('Capacity must be a whole number of seats, or left blank.');
       return;
     }
 
@@ -54,134 +88,203 @@ export function CreateSectionModal({ isOpen, onClose, schoolId, school, onCreate
     try {
       const row = await createSection({
         schoolId,
-        className,
-        section,
+        className: grade,
+        section: name,
         programmeStartDate: startDate,
-        academicYear,
+        academicYear: school?.academic_year,
+        room,
+        capacity: seats ?? undefined,
       });
+
+      // The class exists from here. A failed teacher assignment is reported,
+      // not rolled back — losing the class would be the worse outcome.
+      if (teacherId) {
+        try {
+          await assignClassTeacher({
+            schoolId, teacherId, className: grade, section: name,
+            academicYear: school?.academic_year,
+          });
+        } catch (assignErr) {
+          onCreated?.(row);
+          setSubmitting(false);
+          setNotice(
+            `Class created, but the class teacher could not be assigned: ${assignErr.message} ` +
+            'Assign it from the Teachers screen.'
+          );
+          return;
+        }
+      }
+
       onCreated?.(row);
       onClose();
     } catch (err) {
-      setError(err?.message || 'Could not create the section.');
+      setError(err?.message || 'Could not create the class.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const daysFromToday = Math.round(
-    (new Date(`${startDate}T00:00:00`) - new Date(new Date().toDateString())) / 86400000
-  );
+  const label = 'text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block';
+  const field =
+    'w-full px-3 py-2.5 border border-gray-200 rounded-lg text-[12.5px] text-gray-800 ' +
+    'placeholder:text-gray-400 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/60';
+  const iconField = `${field} pl-9`;
+  const selectField = `${field} appearance-none pr-8 cursor-pointer`;
 
   return (
     <>
-      <div className="fixed inset-0 bg-black/40 z-40" onClick={onClose} />
-      <div className="fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-[440px] rounded-t-[20px] bg-white shadow-2xl max-h-[92dvh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4 sticky top-0 bg-white">
-          <div className="flex items-center gap-2.5">
-            <div className="size-9 rounded-full bg-[#1a5276] grid place-items-center shrink-0">
-              <PlusCircle className="w-[18px] h-[18px] text-white" />
-            </div>
-            <div>
-              <h2 className="text-[15px] font-bold text-gray-900 leading-tight">Add Class</h2>
-              <p className="text-[10.5px] text-gray-500">Create a new section</p>
-            </div>
-          </div>
-          <button onClick={onClose} aria-label="Close" className="size-8 rounded-lg bg-gray-50 hover:bg-gray-100 grid place-items-center transition-colors">
-            <X className="w-4 h-4 text-gray-500" />
-          </button>
-        </div>
+      <div className="fixed inset-0 bg-[#0e3a56]/70 z-40" onClick={onClose} />
+      <div className="fixed inset-0 z-50 grid place-items-center px-4 py-6 pointer-events-none">
+        <div className="w-full max-w-[360px] max-h-full overflow-y-auto rounded-[14px] bg-white shadow-2xl pointer-events-auto">
 
-        <form onSubmit={handleSubmit} className="px-5 py-5" noValidate>
-          {error && (
-            <div className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5">
-              <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-px" />
-              <p className="text-[12px] font-medium text-red-700 leading-snug">{error}</p>
+          {/* Blue header */}
+          <div className="bg-gradient-to-r from-[#1a5276] to-[#2471a3] px-5 py-4 flex items-start justify-between gap-3 relative overflow-hidden">
+            <div className="absolute top-0 right-8 w-32 h-32 bg-white/10 rounded-full blur-2xl -translate-y-1/2" />
+            <div className="flex items-center gap-3 min-w-0 relative z-10">
+              <div className="size-9 rounded-[10px] bg-white/20 border border-white/20 grid place-items-center shrink-0">
+                <Plus className="w-4 h-4 text-white" strokeWidth={3} />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-[15px] font-bold text-white leading-tight">Add a New Class</h2>
+                <p className="text-[10.5px] text-blue-100 truncate">
+                  Create a new section for {school?.academic_year || 'this academic year'}
+                </p>
+              </div>
             </div>
-          )}
-
-          <div className="flex gap-3 mb-5">
-            <div className="flex-1">
-              <label htmlFor="cs-class" className="text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block">
-                Grade / Class
-              </label>
-              <input
-                id="cs-class"
-                value={className}
-                onChange={(e) => setClassName(e.target.value)}
-                placeholder="9"
-                className="w-full px-3 py-3 border border-gray-200 rounded-xl text-[13px] text-gray-800 placeholder:text-gray-400 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/50"
-              />
-            </div>
-            <div className="flex-1">
-              <label htmlFor="cs-section" className="text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block">
-                Section
-              </label>
-              <input
-                id="cs-section"
-                value={section}
-                onChange={(e) => setSection(e.target.value)}
-                placeholder="A"
-                className="w-full px-3 py-3 border border-gray-200 rounded-xl text-[13px] text-gray-800 placeholder:text-gray-400 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/50"
-              />
-            </div>
-          </div>
-
-          <label htmlFor="cs-start" className="text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block">
-            Programme start date
-          </label>
-          <div className="relative mb-2">
-            <CalendarClock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <input
-              id="cs-start"
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="w-full pl-10 pr-3 py-3 border border-gray-200 rounded-xl text-[13px] text-gray-800 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/50"
-            />
-          </div>
-          <div className="rounded-xl border border-[#aed6f1] bg-[#e8f4fc] px-3.5 py-2.5 mb-5">
-            <p className="text-[10.5px] text-[#1a5276] leading-relaxed">
-              This decides which day of the programme the class sees. A class starting
-              today begins on day 1;{' '}
-              {daysFromToday === 0
-                ? 'this date is today.'
-                : daysFromToday < 0
-                  ? `this date is ${Math.abs(daysFromToday)} day${Math.abs(daysFromToday) === 1 ? '' : 's'} in the past, so the class starts on day ${1 - daysFromToday}.`
-                  : `this date is ${daysFromToday} day${daysFromToday === 1 ? '' : 's'} away, so the class has not started yet.`}
-            </p>
-          </div>
-
-          <label htmlFor="cs-year" className="text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block">
-            Academic year
-          </label>
-          <input
-            id="cs-year"
-            value={academicYear}
-            onChange={(e) => setAcademicYear(e.target.value)}
-            placeholder="2026-27"
-            className="w-full px-3 py-3 border border-gray-200 rounded-xl text-[13px] text-gray-800 placeholder:text-gray-400 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/50 mb-6"
-          />
-
-          <div className="flex gap-3">
             <button
-              type="button"
               onClick={onClose}
-              className="flex-1 rounded-xl border border-gray-200 py-3 text-[12.5px] font-bold text-gray-600 hover:bg-gray-50 transition-colors"
+              aria-label="Close"
+              className="size-7 rounded-lg bg-white/15 hover:bg-white/25 grid place-items-center shrink-0 transition-colors relative z-10"
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="flex-1 rounded-xl bg-[#0e3a56] hover:bg-[#1a5276] py-3 text-[12.5px] font-bold text-white transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-            >
-              {submitting ? 'Creating…' : 'Create section'}
+              <X className="w-3.5 h-3.5 text-white" />
             </button>
           </div>
-          <p className="text-[10px] text-gray-400 text-center mt-3 leading-relaxed">
-            This creates the section only. Students are added through the bulk importer.
-          </p>
-        </form>
+
+          <form onSubmit={handleSubmit} className="px-5 py-5" noValidate>
+            {error && (
+              <div className="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
+                <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-px" />
+                <p className="text-[11.5px] font-medium text-red-700 leading-snug">{error}</p>
+              </div>
+            )}
+            {notice && (
+              <div className="mb-4 flex items-start gap-2 rounded-lg border border-[#f8c471] bg-[#fef5e7] px-3 py-2.5">
+                <AlertCircle className="w-4 h-4 text-[#b9770e] shrink-0 mt-px" />
+                <p className="text-[11.5px] font-medium text-[#8a6116] leading-snug">{notice}</p>
+              </div>
+            )}
+
+            {/* Grade + Section */}
+            <div className="flex gap-3 mb-4">
+              <div className="flex-1 min-w-0">
+                <label htmlFor="cs-grade" className={label}>Grade</label>
+                {fixedGrade ? (
+                  <input id="cs-grade" value={`Grade ${fixedGrade}`} disabled readOnly
+                    className={`${field} text-gray-500 cursor-not-allowed`} />
+                ) : (
+                  <div className="relative">
+                    <select id="cs-grade" value={gradeChoice}
+                      onChange={(e) => setGradeChoice(e.target.value)} className={selectField}>
+                      <option value="">Select</option>
+                      {grades.map((g) => <option key={g} value={g}>Grade {g}</option>)}
+                      <option value={NEW_GRADE}>+ New grade…</option>
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+                  </div>
+                )}
+                {!fixedGrade && gradeChoice === NEW_GRADE && (
+                  <input value={newGrade} onChange={(e) => setNewGrade(e.target.value)}
+                    placeholder="10" className={`${field} mt-2`} />
+                )}
+              </div>
+              <div className="flex-1 min-w-0">
+                <label htmlFor="cs-section" className={label}>Section</label>
+                <input id="cs-section" value={section} onChange={(e) => setSection(e.target.value)}
+                  placeholder="C" className={field} />
+              </div>
+            </div>
+
+            {/* Room + Capacity */}
+            <div className="flex gap-3 mb-4">
+              <div className="flex-1 min-w-0">
+                <label htmlFor="cs-room" className={label}>Room</label>
+                <div className="relative">
+                  <DoorOpen className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+                  <input id="cs-room" value={room} onChange={(e) => setRoom(e.target.value)}
+                    placeholder="E-105" className={iconField} />
+                </div>
+              </div>
+              <div className="flex-1 min-w-0">
+                <label htmlFor="cs-capacity" className={label}>Capacity</label>
+                <div className="relative">
+                  <Users className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+                  <input id="cs-capacity" type="number" min="1" value={capacity}
+                    onChange={(e) => setCapacity(e.target.value)} placeholder="40" className={iconField} />
+                </div>
+              </div>
+            </div>
+
+            {/* Class teacher */}
+            <div className="mb-4">
+              <label htmlFor="cs-teacher" className={label}>Class Teacher</label>
+              <div className="relative">
+                <UserCircle2 className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 z-10" />
+                <select id="cs-teacher" value={teacherId}
+                  onChange={(e) => setTeacherId(e.target.value)} className={`${selectField} pl-9`}>
+                  <option value="">— Leave vacant —</option>
+                  {teachers.map((t) => <option key={t.user_id} value={t.user_id}>{t.name}</option>)}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+              </div>
+            </div>
+
+            {/* Programme start — required by the table, and it decides which
+                day of content the class is served, so it is never hidden. */}
+            <div className="mb-4">
+              <label htmlFor="cs-start" className={label}>Programme Start Date</label>
+              <div className="relative">
+                <CalendarClock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+                <input id="cs-start" type="date" value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)} className={iconField} />
+              </div>
+            </div>
+
+            {/* Info */}
+            <div className="mb-5 flex items-start gap-2 rounded-lg bg-[#e8f4fc] px-3 py-2.5">
+              <Info className="w-3.5 h-3.5 text-[#1a5276] shrink-0 mt-0.5" />
+              <p className="text-[10.5px] text-[#1a5276] leading-relaxed">
+                New class will be added to{' '}
+                <span className="font-bold">{grade ? `Grade ${grade}` : 'the selected grade'}</span>.
+                You can assign students &amp; teacher after creation.{' '}
+                {dayNumber !== null && (
+                  <span className="text-[#1a5276]/80">
+                    {dayNumber < 1
+                      ? `Content starts in ${1 - dayNumber} day${1 - dayNumber === 1 ? '' : 's'}.`
+                      : `Content starts on day ${dayNumber}.`}
+                  </span>
+                )}
+              </p>
+            </div>
+
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex-1 rounded-lg border border-gray-200 py-2.5 text-[12.5px] font-bold text-gray-600 hover:bg-gray-50 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-[#1a5276] hover:bg-[#154360] py-2.5 text-[12.5px] font-bold text-white transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                {submitting ? 'Creating…' : 'Create Class'}
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     </>
   );

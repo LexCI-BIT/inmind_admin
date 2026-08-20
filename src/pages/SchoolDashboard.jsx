@@ -321,6 +321,7 @@ export function SchoolDashboard() {
         onClose={() => setAddClassOpen(false)}
         schoolId={activeSchoolId}
         school={school}
+        sections={byGrade.map((g) => ({ class_name: g.label }))}
         onCreated={load}
       />
     </div>
