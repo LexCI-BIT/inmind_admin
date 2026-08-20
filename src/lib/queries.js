@@ -108,11 +108,49 @@ export async function fetchTeachers(schoolId) {
 export async function fetchCohorts(schoolId) {
   const { data, error } = await supabase
     .from('cohorts')
-    .select('id, class_name, section, programme_start_date, academic_year')
+    .select('id, class_name, section, programme_start_date, academic_year, room, capacity')
     .eq('school_id', schoolId);
 
   if (error) throw error;
   return data ?? [];
+}
+
+/**
+ * Attendance here means app participation — days a student opened InMind —
+ * not anything they said or scored inside it. That distinction is why an
+ * admin may see it at all.
+ */
+export async function fetchAttendance(schoolId) {
+  const [studentRes, sectionRes] = await Promise.all([
+    supabase
+      .from('v_student_attendance')
+      .select('student_id, days_present, school_days, attendance_pct, last_seen')
+      .eq('school_id', schoolId),
+    supabase
+      .from('v_section_attendance')
+      .select('class_name, section, students, avg_attendance_pct, regular, rarely_active, active_today')
+      .eq('school_id', schoolId),
+  ]);
+
+  // Attendance is decoration, never load-bearing: if either view is
+  // unavailable the roster still renders, just without percentages.
+  const byStudent = new Map();
+  for (const r of studentRes.data ?? []) {
+    byStudent.set(r.student_id, {
+      ...r,
+      attendance_pct: r.attendance_pct === null ? null : Number(r.attendance_pct),
+    });
+  }
+
+  const bySection = new Map();
+  for (const r of sectionRes.data ?? []) {
+    bySection.set(sectionKey(r.class_name, r.section), {
+      ...r,
+      avg_attendance_pct: r.avg_attendance_pct === null ? null : Number(r.avg_attendance_pct),
+    });
+  }
+
+  return { byStudent, bySection, error: studentRes.error || sectionRes.error || null };
 }
 
 /**
@@ -198,11 +236,12 @@ export function buildGrades(sections) {
 
 /** Loads everything the roster screens need in one pass. */
 export async function fetchRoster(schoolId) {
-  const [students, cohorts, teacherData, credentials] = await Promise.all([
+  const [students, cohorts, teacherData, credentials, attendance] = await Promise.all([
     fetchStudents(schoolId),
     fetchCohorts(schoolId),
     fetchTeachers(schoolId),
     fetchCredentialsByUser(schoolId),
+    fetchAttendance(schoolId),
   ]);
 
   const sections = buildSections({
@@ -217,6 +256,7 @@ export async function fetchRoster(schoolId) {
     teachers: teacherData.teachers,
     assignments: teacherData.assignments,
     credentials,
+    attendance,
     sections,
     grades: buildGrades(sections),
   };

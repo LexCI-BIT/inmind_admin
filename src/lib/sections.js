@@ -3,9 +3,9 @@ import { supabase } from './supabase';
 /**
  * Section administration.
  *
- * A section is a cohorts row. The table holds exactly:
- *   class_name, section, programme_start_date, academic_year, school_id
- * There is no room and no capacity column, so neither can be stored yet.
+ * A section is a cohorts row:
+ *   class_name, section, programme_start_date, academic_year, school_id,
+ *   room, capacity
  */
 
 export async function fetchExistingSections(schoolId) {
@@ -18,7 +18,7 @@ export async function fetchExistingSections(schoolId) {
   return new Set((data ?? []).map((c) => `${c.class_name}|${c.section}`.toLowerCase()));
 }
 
-export async function createSection({ schoolId, className, section, programmeStartDate, academicYear }) {
+export async function createSection({ schoolId, className, section, programmeStartDate, academicYear, room, capacity }) {
   const { data, error } = await supabase
     .from('cohorts')
     .insert({
@@ -27,6 +27,8 @@ export async function createSection({ schoolId, className, section, programmeSta
       section: String(section).trim(),
       programme_start_date: programmeStartDate,
       academic_year: academicYear || null,
+      room: room?.trim() || null,
+      capacity: Number.isFinite(capacity) ? capacity : null,
     })
     .select()
     .single();

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X, Plus, Check, Tag, CalendarClock, UserCircle2, ChevronDown, AlertCircle } from 'lucide-react';
+import { X, Plus, Check, Tag, CalendarClock, UserCircle2, ChevronDown, AlertCircle, DoorOpen, Users } from 'lucide-react';
 import {
   createSection, fetchExistingSections, assignClassTeacher, fetchAssignableTeachers,
 } from '../../lib/sections';
@@ -9,14 +9,14 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
 /**
  * Add New Section.
  *
- * Room and capacity are deliberately absent: cohorts has no column for either,
- * so a field for them could be typed into but never saved. Programme start
- * date takes their place because it is both required by the table and the
- * field that actually decides what the class is served.
+ * Programme start date leads the optional fields on purpose: it is required by
+ * the table, and it is the field that decides what the class is served.
  */
 export function AddSectionModal({ isOpen, onClose, schoolId, gradeNum, academicYear, onCreated }) {
   const [section, setSection] = useState('');
   const [startDate, setStartDate] = useState(todayIso());
+  const [room, setRoom] = useState('');
+  const [capacity, setCapacity] = useState('');
   const [teacherId, setTeacherId] = useState('');
   const [teachers, setTeachers] = useState([]);
   const [existing, setExisting] = useState(new Set());
@@ -28,6 +28,8 @@ export function AddSectionModal({ isOpen, onClose, schoolId, gradeNum, academicY
     if (!isOpen) return;
     setSection('');
     setStartDate(todayIso());
+    setRoom('');
+    setCapacity('');
     setTeacherId('');
     setError('');
     setNotice('');
@@ -57,12 +59,18 @@ export function AddSectionModal({ isOpen, onClose, schoolId, gradeNum, academicY
       setError(`Grade ${gradeNum} section ${name} already exists.`);
       return;
     }
+    const seats = capacity.trim() === '' ? null : Number(capacity);
+    if (seats !== null && (!Number.isInteger(seats) || seats < 1)) {
+      setError('Capacity must be a whole number of seats, or left blank.');
+      return;
+    }
 
     setSubmitting(true);
     try {
       const row = await createSection({
         schoolId, className: gradeNum, section: name,
         programmeStartDate: startDate, academicYear,
+        room, capacity: seats ?? undefined,
       });
 
       // The section exists from here on. A failed teacher assignment is
@@ -168,6 +176,39 @@ export function AddSectionModal({ isOpen, onClose, schoolId, gradeNum, academicY
                   ? `Starts in ${1 - dayNumber} day${1 - dayNumber === 1 ? '' : 's'}.`
                   : `Starting today would put it on day ${dayNumber}.`}
             </p>
+
+            {/* Room + capacity */}
+            <div className="flex gap-3 mb-4">
+              <div className="flex-1 min-w-0">
+                <label htmlFor="as-room" className={label}>Room</label>
+                <div className="relative">
+                  <DoorOpen className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    id="as-room"
+                    value={room}
+                    onChange={(e) => setRoom(e.target.value)}
+                    placeholder="B-203"
+                    className={field}
+                  />
+                </div>
+              </div>
+              <div className="flex-1 min-w-0">
+                <label htmlFor="as-capacity" className={label}>Capacity</label>
+                <div className="relative">
+                  <Users className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    id="as-capacity"
+                    type="number"
+                    min="1"
+                    value={capacity}
+                    onChange={(e) => setCapacity(e.target.value)}
+                    placeholder="40"
+                    className={`${field} pr-12`}
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-gray-400">seats</span>
+                </div>
+              </div>
+            </div>
 
             {/* Class teacher */}
             <label htmlFor="as-teacher" className={label}>

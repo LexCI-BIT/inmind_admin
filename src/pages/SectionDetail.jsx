@@ -7,10 +7,10 @@ import {
   StatusPill, CredentialPill, LoginId,
 } from '../components/ui';
 import { useRoster } from '../lib/useRoster';
-import { credentialState, byText } from '../lib/queries';
+import { credentialState, byText, sectionKey } from '../lib/queries';
 import {
   Users, CalendarClock, Filter, Search, UserCircle2, AlertTriangle,
-  KeyRound, CheckCircle2, Clock4, UserCheck,
+  KeyRound, DoorOpen, Armchair, Activity, Zap, TrendingDown,
 } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
@@ -27,7 +27,6 @@ function programmeDay(startDate) {
   return Math.floor((today - start) / 86400000) + 1;
 }
 
-/** One of the four tiles inside the hero card. */
 function HeroTile({ label, value, Icon }) {
   return (
     <div className="bg-white/10 rounded-xl p-3 backdrop-blur-sm flex justify-between items-center gap-2">
@@ -40,15 +39,13 @@ function HeroTile({ label, value, Icon }) {
   );
 }
 
-function StatCard({ label, value, of, caption, tone, Icon }) {
+function StatCard({ label, value, unit, caption, tone, Icon, pct }) {
   const tones = {
     blue: { text: 'text-[#1a5276]', chip: 'bg-[#1a5276]', bar: 'bg-[#1a5276]' },
     green: { text: 'text-[#1e8449]', chip: 'bg-[#27ae60]', bar: 'bg-[#27ae60]' },
     amber: { text: 'text-[#b9770e]', chip: 'bg-[#f39c12]', bar: 'bg-[#f39c12]' },
-    grey: { text: 'text-gray-500', chip: 'bg-gray-400', bar: 'bg-gray-400' },
+    red: { text: 'text-[#b03a2e]', chip: 'bg-[#e74c3c]', bar: 'bg-[#e74c3c]' },
   }[tone] ?? { text: 'text-[#1a5276]', chip: 'bg-[#1a5276]', bar: 'bg-[#1a5276]' };
-
-  const pct = of > 0 ? Math.round((value / of) * 100) : 0;
 
   return (
     <div className="bg-white rounded-[16px] p-4 shadow-sm border border-gray-100/50">
@@ -58,18 +55,26 @@ function StatCard({ label, value, of, caption, tone, Icon }) {
           <Icon className="w-3.5 h-3.5 text-white" />
         </div>
       </div>
-      <div className="flex items-baseline gap-1">
+      <div className="flex items-baseline gap-0.5">
         <h3 className={`text-[28px] font-bold leading-none ${tones.text}`}>{value}</h3>
-        {of !== undefined && <span className="text-[11px] font-bold text-gray-400">of {of}</span>}
+        {unit && <span className={`text-[14px] font-bold ${tones.text}`}>{unit}</span>}
       </div>
       <p className="text-[9px] text-gray-400 mt-1.5">{caption}</p>
-      {of > 0 && (
+      {pct !== undefined && pct !== null && (
         <div className="h-[3px] bg-gray-100 rounded-full mt-2 overflow-hidden">
-          <div className={`h-full rounded-full ${tones.bar}`} style={{ width: `${pct}%` }} />
+          <div className={`h-full rounded-full ${tones.bar}`} style={{ width: `${Math.min(100, pct)}%` }} />
         </div>
       )}
     </div>
   );
+}
+
+/** Participation colour: how often the student opened the app, nothing more. */
+function attendanceTone(pct) {
+  if (pct === null || pct === undefined) return 'text-gray-400';
+  if (pct >= 80) return 'text-[#1e8449]';
+  if (pct >= 40) return 'text-[#b9770e]';
+  return 'text-[#b03a2e]';
 }
 
 export function SectionDetail() {
@@ -85,14 +90,18 @@ export function SectionDetail() {
     (s) => String(s.class_name ?? '') === String(gradeId) && String(s.section ?? '') === String(sectionId)
   );
   const credentials = data?.credentials;
+  const attendance = data?.attendance;
 
   const rows = useMemo(() => {
     if (!section) return [];
     return section.students.map((s) => ({
       ...s,
       credential: credentialState(credentials?.get(s.user_id)),
+      attendance: attendance?.byStudent.get(s.user_id) ?? null,
     }));
-  }, [section, credentials]);
+  }, [section, credentials, attendance]);
+
+  const sectionAttendance = attendance?.bySection.get(sectionKey(gradeId, sectionId)) ?? null;
 
   const statuses = useMemo(() => [...new Set(rows.map((r) => r.status).filter(Boolean))], [rows]);
 
@@ -118,12 +127,13 @@ export function SectionDetail() {
 
   const primaryTeacher = section?.teachers.find((t) => t.is_primary) ?? section?.teachers[0] ?? null;
   const day = programmeDay(section?.cohort?.programme_start_date);
+  const capacity = section?.cohort?.capacity ?? null;
+  const emptySeats = capacity === null ? null : Math.max(0, capacity - rows.length);
 
-  const activeCount = rows.filter((r) => r.status === 'Active').length;
-  const otherCount = rows.length - activeCount;
   const redeemed = rows.filter((r) => r.credential.key === 'redeemed').length;
   const pending = rows.length - redeemed;
-  const redeemedPct = rows.length > 0 ? Math.round((redeemed / rows.length) * 100) : 0;
+
+  const avgAttendance = sectionAttendance?.avg_attendance_pct ?? null;
 
   return (
     <div className="min-h-[100dvh] bg-[#f0f4f8] max-w-[440px] mx-auto relative pb-10">
@@ -173,35 +183,56 @@ export function SectionDetail() {
                   value={primaryTeacher?.full_name || (primaryTeacher ? 'Unnamed' : 'Not assigned')}
                   Icon={UserCircle2}
                 />
+                <HeroTile label="Room" value={section.cohort?.room || 'Not set'} Icon={DoorOpen} />
                 <HeroTile label="Students" value={rows.length} Icon={Users} />
                 <HeroTile
-                  label="Programme Start"
-                  value={section.cohort ? formatDate(section.cohort.programme_start_date) : 'Not set'}
-                  Icon={CalendarClock}
-                />
-                <HeroTile
-                  label="Programme Day"
-                  value={day === null ? '—' : day < 1 ? `Starts in ${1 - day}d` : `Day ${day}`}
-                  Icon={Clock4}
+                  label="Empty Seats"
+                  value={emptySeats === null ? 'No capacity set' : emptySeats}
+                  Icon={Armchair}
                 />
               </div>
 
-              {/* Onboarding progress — the one section-wide percentage this
-                  schema can actually support. */}
+              {/* Overall attendance = share of school days the class opened the
+                  app, averaged. Participation only — never what anyone said. */}
               <div className="relative z-10">
                 <div className="flex items-center justify-between mb-1.5">
                   <p className="text-[9px] font-medium text-blue-100 flex items-center gap-1.5">
-                    <KeyRound className="w-3 h-3" /> Login codes redeemed
+                    <Activity className="w-3 h-3" /> Overall attendance
+                    <span className="text-blue-200/70">· last 30 days</span>
                   </p>
-                  <p className="text-[12px] font-bold text-white">{redeemedPct}%</p>
+                  <p className="text-[12px] font-bold text-white">
+                    {avgAttendance === null ? '—' : `${avgAttendance}%`}
+                  </p>
                 </div>
                 <div className="h-[4px] bg-black/20 rounded-full overflow-hidden">
-                  <div className="h-full bg-white rounded-full transition-all" style={{ width: `${redeemedPct}%` }} />
+                  <div
+                    className="h-full bg-white rounded-full transition-all"
+                    style={{ width: `${avgAttendance ?? 0}%` }}
+                  />
                 </div>
               </div>
             </div>
 
-            {section.cohort ? null : (
+            {/* Programme start */}
+            {section.cohort ? (
+              <div className="rounded-[16px] border border-[#aed6f1] bg-[#e8f4fc] p-4 mb-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 mb-1">
+                    <CalendarClock className="w-4 h-4 text-[#1a5276]" />
+                    <p className="text-[9px] font-bold text-[#1a5276] uppercase tracking-wider">Programme start</p>
+                  </div>
+                  <p className="text-[16px] font-bold text-[#1a5276] leading-none">
+                    {formatDate(section.cohort.programme_start_date)}
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-[9px] font-bold text-[#1a5276]/70 uppercase tracking-wider mb-0.5">Now on</p>
+                  <p className="text-[16px] font-bold text-[#1a5276] leading-none">
+                    {day === null ? '—' : day < 1 ? `In ${1 - day}d` : `Day ${day}`}
+                  </p>
+                </div>
+              </div>
+            ) : (
               <div className="rounded-[16px] border border-[#f8c471] bg-[#fef5e7] p-4 mb-4 flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-[#b9770e] shrink-0 mt-px" />
                 <div>
@@ -213,13 +244,55 @@ export function SectionDetail() {
               </div>
             )}
 
-            {/* Stat grid */}
-            <div className="grid grid-cols-2 gap-3 mb-4">
-              <StatCard label="Active" value={activeCount} of={rows.length} caption="Enrolment status" tone="green" Icon={UserCheck} />
-              <StatCard label="Not active" value={otherCount} of={rows.length} caption="Inactive or transferred" tone="grey" Icon={Users} />
-              <StatCard label="Redeemed" value={redeemed} of={rows.length} caption="Signed in at least once" tone="blue" Icon={CheckCircle2} />
-              <StatCard label="Pending" value={pending} of={rows.length} caption="Code unused or not issued" tone="amber" Icon={Clock4} />
-            </div>
+            {/* Participation grid — all four from v_section_attendance */}
+            {sectionAttendance ? (
+              <div className="grid grid-cols-2 gap-3 mb-4">
+                <StatCard
+                  label="Attendance" value={avgAttendance ?? '—'} unit={avgAttendance === null ? '' : '%'}
+                  caption="Class average, 30 days" tone="blue" Icon={Activity} pct={avgAttendance}
+                />
+                <StatCard
+                  label="Active today" value={sectionAttendance.active_today}
+                  caption={`of ${sectionAttendance.students} students`} tone="green" Icon={Zap}
+                  pct={sectionAttendance.students ? (sectionAttendance.active_today / sectionAttendance.students) * 100 : 0}
+                />
+                <StatCard
+                  label="Regular" value={sectionAttendance.regular}
+                  caption="80% or more of days" tone="green" Icon={Users}
+                  pct={sectionAttendance.students ? (sectionAttendance.regular / sectionAttendance.students) * 100 : 0}
+                />
+                <StatCard
+                  label="Rarely active" value={sectionAttendance.rarely_active}
+                  caption="Under 40% of days" tone="red" Icon={TrendingDown}
+                  pct={sectionAttendance.students ? (sectionAttendance.rarely_active / sectionAttendance.students) * 100 : 0}
+                />
+              </div>
+            ) : (
+              <div className="rounded-[16px] border border-gray-200 bg-white p-4 mb-4 text-center">
+                <p className="text-[11.5px] text-gray-500">
+                  No participation data for this section yet.
+                </p>
+              </div>
+            )}
+
+            {/* Credential progress */}
+            {rows.length > 0 && (
+              <div className="rounded-[16px] border border-gray-200 bg-white p-4 mb-4 flex items-center gap-3">
+                <div className="size-9 rounded-xl bg-[#e8f4fc] grid place-items-center shrink-0">
+                  <KeyRound className="w-4 h-4 text-[#1a5276]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[12px] font-bold text-gray-900 leading-tight">
+                    {pending === 0
+                      ? 'All students have redeemed their code'
+                      : `${pending} of ${rows.length} yet to sign in`}
+                  </p>
+                  <p className="text-[10.5px] text-gray-500 leading-snug mt-0.5">
+                    {redeemed} redeemed · codes are stored hashed
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Search + filter */}
             <div className="flex gap-2 mb-3">
@@ -261,35 +334,46 @@ export function SectionDetail() {
               <EmptyCard title="No students match" body="Try clearing the search box or resetting the filters." />
             ) : (
               <div className="rounded-[16px] overflow-hidden border border-gray-200">
-                {visible.map((s, i) => (
-                  <button
-                    key={s.id}
-                    onClick={() =>
-                      navigate(`/classes/${encodeURIComponent(gradeId)}/${encodeURIComponent(sectionId)}/student/${s.id}`)
-                    }
-                    className={`w-full text-left px-4 py-3 flex items-center gap-3 active:bg-gray-100 transition ${
-                      i % 2 === 0 ? 'bg-white' : 'bg-[#f7f8fa]'
-                    }`}
-                  >
-                    <div className="size-9 rounded-full bg-[#e8f4fc] grid place-items-center shrink-0 text-[12px] font-bold text-[#1a5276]">
-                      {(s.full_name || s.login_id || '?').trim().charAt(0).toUpperCase()}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[13px] font-bold text-gray-900 leading-tight truncate">
-                        {s.full_name || <span className="text-gray-400 italic font-medium">Name not set</span>}
-                      </p>
-                      <div className="mt-0.5"><LoginId value={s.login_id} /></div>
-                      <p className="text-[10px] text-gray-400 mt-0.5">
-                        Roll {s.roll_number || '—'}
-                        {s.admission_number ? ` · Adm ${s.admission_number}` : ''}
-                      </p>
-                    </div>
-                    <div className="flex flex-col items-end gap-1 shrink-0">
-                      <StatusPill status={s.status} small />
-                      <CredentialPill state={s.credential} small />
-                    </div>
-                  </button>
-                ))}
+                {visible.map((s, i) => {
+                  const pct = s.attendance?.attendance_pct ?? null;
+                  return (
+                    <button
+                      key={s.id}
+                      onClick={() =>
+                        navigate(`/classes/${encodeURIComponent(gradeId)}/${encodeURIComponent(sectionId)}/student/${s.id}`)
+                      }
+                      className={`w-full text-left px-4 py-3 flex items-center gap-3 active:bg-gray-100 transition ${
+                        i % 2 === 0 ? 'bg-white' : 'bg-[#f7f8fa]'
+                      }`}
+                    >
+                      <div className="size-9 rounded-full bg-[#e8f4fc] grid place-items-center shrink-0 text-[12px] font-bold text-[#1a5276]">
+                        {(s.full_name || s.login_id || '?').trim().charAt(0).toUpperCase()}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[13px] font-bold text-gray-900 leading-tight truncate">
+                          {s.full_name || <span className="text-gray-400 italic font-medium">Name not set</span>}
+                        </p>
+                        <div className="mt-0.5"><LoginId value={s.login_id} /></div>
+                        <p className="text-[10px] text-gray-400 mt-0.5">
+                          Roll {s.roll_number || '—'}
+                          {s.attendance?.last_seen ? ` · last seen ${formatDate(s.attendance.last_seen)}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <div className="text-right">
+                          <p className="text-[8px] font-bold text-gray-400 uppercase tracking-wider">Attendance</p>
+                          <p className={`text-[13px] font-bold leading-none ${attendanceTone(pct)}`}>
+                            {pct === null ? '—' : `${pct}%`}
+                          </p>
+                        </div>
+                        <div className="flex gap-1">
+                          <StatusPill status={s.status} small />
+                          <CredentialPill state={s.credential} small />
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </>
