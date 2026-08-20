@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   X, Check, UserCog, AlertCircle, BookOpen, Phone, Calendar,
-  GraduationCap, ChevronDown, Activity,
+  GraduationCap, ChevronDown, Activity, ArrowLeftRight,
 } from 'lucide-react';
 import { STAFF_ROLES, TEACHER_STATUSES } from '../../lib/importSpec';
 import { updateTeacher, setPrimaryClass } from '../../lib/teachers';
@@ -16,6 +16,7 @@ export function EditTeacherModal({ isOpen, onClose, teacher, schoolId, sections,
     staff_role: '', subjects: '', mobile_number: '', joining_date: '', status: 'Active',
   });
   const [assignment, setAssignment] = useState('');
+  const [confirmReplace, setConfirmReplace] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -37,8 +38,18 @@ export function EditTeacherModal({ isOpen, onClose, teacher, schoolId, sections,
     });
     const primary = teacher.assignments?.find((a) => a.is_primary) ?? null;
     setAssignment(primary ? `${primary.class_name}|${primary.section}` : '');
+    setConfirmReplace(false);
     setError('');
   }, [isOpen, teacher]);
+
+  // The section list already carries each section's teachers, so the
+  // incumbent is known without another query.
+  const targetSection = (sections ?? []).find(
+    (s) => `${s.class_name}|${s.section}` === assignment
+  );
+  const incumbentPrimary = targetSection?.teachers?.find((t) => t.is_primary) ?? null;
+  const displacing =
+    incumbentPrimary && incumbentPrimary.user_id !== teacher?.user_id ? incumbentPrimary : null;
 
   if (!isOpen || !teacher) return null;
 
@@ -51,6 +62,14 @@ export function EditTeacherModal({ isOpen, onClose, teacher, schoolId, sections,
 
     if (form.joining_date && !/^\d{4}-\d{2}-\d{2}$/.test(form.joining_date)) {
       setError('Joining date must be a full date.');
+      return;
+    }
+    if (displacing && !confirmReplace) {
+      setError(
+        `Grade ${targetSection.class_name} — ${targetSection.section} already has ` +
+        `${displacing.full_name || 'another teacher'} as class teacher. ` +
+        'Confirm the replacement below to continue.'
+      );
       return;
     }
 
@@ -72,6 +91,7 @@ export function EditTeacherModal({ isOpen, onClose, teacher, schoolId, sections,
       const [className, section] = assignment ? assignment.split('|') : [null, null];
       await setPrimaryClass({
         schoolId, teacherId: teacher.user_id, className, section, academicYear,
+        replaceExisting: !!displacing && confirmReplace,
       });
 
       onSaved?.();
@@ -179,10 +199,29 @@ export function EditTeacherModal({ isOpen, onClose, teacher, schoolId, sections,
                   <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
                 </>
               </Wrap>
-              <p className="text-[9.5px] text-gray-400 mt-1">
-                Tenure is calculated from the joining date — there is no separate
-                experience field.
-              </p>
+              {displacing ? (
+                <label className="mt-2 flex items-start gap-2 rounded-xl border border-[#f8c471] bg-[#fef5e7] px-3 py-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={confirmReplace}
+                    onChange={(e) => setConfirmReplace(e.target.checked)}
+                    className="mt-0.5 size-3.5 shrink-0 accent-[#b9770e]"
+                  />
+                  <span className="text-[10.5px] text-[#8a6116] leading-snug">
+                    <span className="font-bold flex items-center gap-1 mb-0.5">
+                      <ArrowLeftRight className="w-3 h-3" />
+                      Replace {displacing.full_name || 'the current class teacher'}
+                    </span>
+                    A section can only have one class teacher, so saving this will
+                    remove them from Grade {targetSection.class_name} — {targetSection.section}.
+                  </span>
+                </label>
+              ) : (
+                <p className="text-[9.5px] text-gray-400 mt-1">
+                  Tenure is calculated from the joining date — there is no separate
+                  experience field.
+                </p>
+              )}
             </div>
 
             <div className="flex gap-2.5">

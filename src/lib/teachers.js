@@ -23,8 +23,16 @@ export async function updateTeacher({ userId, patch }) {
  * Delete-then-insert rather than upsert: the teacher may be moving off a
  * section entirely, and an upsert would leave the old row behind as a second
  * primary assignment.
+ *
+ * `uq_teacher_class_one_primary` makes co-primaries impossible at the
+ * database level, so taking over a section that already has a class teacher
+ * REQUIRES demoting the incumbent. That never happens implicitly —
+ * `replaceExisting` has to be passed, and the UI only passes it after the
+ * admin has confirmed who they are displacing.
  */
-export async function setPrimaryClass({ schoolId, teacherId, className, section, academicYear }) {
+export async function setPrimaryClass({
+  schoolId, teacherId, className, section, academicYear, replaceExisting = false,
+}) {
   const { error: delErr } = await supabase
     .from('teacher_class')
     .delete()
@@ -34,6 +42,17 @@ export async function setPrimaryClass({ schoolId, teacherId, className, section,
   if (delErr) throw delErr;
 
   if (!className || !section) return;
+
+  if (replaceExisting) {
+    const { error: demoteErr } = await supabase
+      .from('teacher_class')
+      .delete()
+      .eq('school_id', schoolId)
+      .eq('class_name', className)
+      .eq('section', section)
+      .eq('is_primary', true);
+    if (demoteErr) throw demoteErr;
+  }
 
   const { error } = await supabase
     .from('teacher_class')
@@ -46,7 +65,17 @@ export async function setPrimaryClass({ schoolId, teacherId, className, section,
       school_id: schoolId,
     }, { onConflict: 'teacher_id,class_name,section' });
 
-  if (error) throw error;
+  if (error) {
+    // 23505 against the one-primary index means someone took the section
+    // between the check and the write. Say so plainly.
+    if (error.code === '23505') {
+      throw new Error(
+        `Grade ${className} — ${section} already has a class teacher. ` +
+        'Reopen this form to see who, and confirm the replacement.'
+      );
+    }
+    throw error;
+  }
 }
 
 /** Whole years since joining, or null when no joining date is recorded. */
