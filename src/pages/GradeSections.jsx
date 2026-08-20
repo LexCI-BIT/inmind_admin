@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Header } from '../components/Header';
 import { LoadingCard, ErrorCard, EmptyCard, Breadcrumb, formatDate } from '../components/ui';
 import { useRoster } from '../lib/useRoster';
-import { Users, CalendarClock, UserCircle2, AlertTriangle } from 'lucide-react';
+import { useAuth } from '../lib/AuthContext';
+import { AddSectionModal } from '../components/modals/AddSectionModal';
+import { Users, CalendarClock, UserCircle2, AlertTriangle, Plus } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
   weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
@@ -21,7 +24,9 @@ function programmeDay(startDate) {
 export function GradeSections() {
   const { gradeId } = useParams();
   const navigate = useNavigate();
-  const { loading, error, data } = useRoster();
+  const { loading, error, data, reload } = useRoster();
+  const { activeSchoolId, activeSchool } = useAuth();
+  const [addOpen, setAddOpen] = useState(false);
 
   const sections = (data?.sections ?? []).filter(
     (s) => String(s.class_name ?? '') === String(gradeId)
@@ -43,6 +48,14 @@ export function GradeSections() {
         <p className="text-[11px] text-gray-500 mb-5">
           Each section&apos;s programme start date decides which day of content its students see.
         </p>
+
+        <button
+          onClick={() => setAddOpen(true)}
+          className="flex items-center gap-2 text-[12px] font-bold text-white bg-[#0e3a56] hover:bg-[#1a5276] rounded-xl px-4 py-2.5 mb-6 transition-colors shadow-sm"
+        >
+          <Plus className="w-4 h-4" strokeWidth={3} />
+          Add New Section
+        </button>
 
         {loading && <LoadingCard />}
         {!loading && error && <ErrorCard message={error} />}
@@ -167,6 +180,15 @@ export function GradeSections() {
           })}
         </div>
       </div>
+
+      <AddSectionModal
+        isOpen={addOpen}
+        onClose={() => setAddOpen(false)}
+        schoolId={activeSchoolId}
+        gradeNum={gradeId}
+        academicYear={sections[0]?.cohort?.academic_year || activeSchool?.academic_year}
+        onCreated={reload}
+      />
     </div>
   );
 }

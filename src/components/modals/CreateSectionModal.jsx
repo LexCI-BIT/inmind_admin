@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { X, PlusCircle, CalendarClock, AlertCircle } from 'lucide-react';
-import { createSection, fetchExistingSections } from '../../lib/dashboard';
+import { createSection, fetchExistingSections } from '../../lib/sections';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 

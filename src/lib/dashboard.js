@@ -49,31 +49,6 @@ export async function fetchDashboard(schoolId) {
   };
 }
 
-/** Creates a section by inserting its cohort row. */
-export async function createSection({ schoolId, className, section, programmeStartDate, academicYear }) {
-  const { data, error } = await supabase
-    .from('cohorts')
-    .insert({
-      school_id: schoolId,
-      class_name: className.trim(),
-      section: section.trim(),
-      programme_start_date: programmeStartDate,
-      academic_year: academicYear || null,
-    })
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
-}
-
-/** Existing class/section pairs, so the create form can refuse a duplicate. */
-export async function fetchExistingSections(schoolId) {
-  const { data, error } = await supabase
-    .from('cohorts')
-    .select('class_name, section')
-    .eq('school_id', schoolId);
-
-  if (error) throw error;
-  return new Set((data ?? []).map((c) => `${c.class_name}|${c.section}`.toLowerCase()));
-}
+// Section administration lives in sections.js; re-exported so the dashboard's
+// Add Class modal keeps a single import site.
+export { createSection, fetchExistingSections } from './sections';
