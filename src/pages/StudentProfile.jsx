@@ -12,8 +12,8 @@ import { useRoster } from '../lib/useRoster';
 import { credentialState } from '../lib/queries';
 import { fetchStudentDetail, programmeDayFor } from '../lib/studentAdmin';
 import {
-  ChevronLeft, KeyRound, UserCircle2, Users, Lock, Pencil, ArrowLeftRight,
-  Activity, History, GraduationCap, Mail, Phone,
+  ChevronLeft, KeyRound, Users, Lock, Pencil, ArrowLeftRight,
+  Activity, History, GraduationCap,
 } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
