@@ -58,11 +58,16 @@ export async function createSection({ schoolId, className, section, programmeSta
  * caller reports that rather than rolling the section back.
  */
 export async function assignClassTeacher({ schoolId, teacherId, className, section, academicYear }) {
-  if (!schoolId) {
-    // A teacher_class row with a null school_id is invisible to every
-    // school-scoped query and to the delete paths that clean these up, so it
-    // becomes silent dead data. Refuse rather than write one.
-    throw new Error('Missing school context — reload the page and try again.');
+  if (!schoolId || !academicYear) {
+    // Both are part of teacher_class_unique. A null school_id also makes the
+    // row invisible to every school-scoped query, and a null academic_year
+    // defeats the index entirely — NULLs compare as distinct, so duplicates
+    // stop being caught.
+    throw new Error(
+      !schoolId
+        ? 'Missing school context — reload the page and try again.'
+        : "This school has no academic year set. Add one before assigning class teachers."
+    );
   }
   const { error } = await supabase
     .from('teacher_class')
@@ -73,7 +78,7 @@ export async function assignClassTeacher({ schoolId, teacherId, className, secti
       is_primary: true,
       academic_year: academicYear || null,
       school_id: schoolId,
-    }, { onConflict: 'teacher_id,class_name,section' });
+    }, { onConflict: 'teacher_id,school_id,class_name,section,academic_year' });
 
   if (error) throw error;
 }
@@ -148,11 +153,16 @@ export async function fetchClassTeacherCandidates(schoolId) {
 export async function setSectionClassTeacher({
   schoolId, className, section, teacherId, academicYear,
 }) {
-  if (!schoolId) {
-    // A teacher_class row with a null school_id is invisible to every
-    // school-scoped query and to the delete paths that clean these up, so it
-    // becomes silent dead data. Refuse rather than write one.
-    throw new Error('Missing school context — reload the page and try again.');
+  if (!schoolId || !academicYear) {
+    // Both are part of teacher_class_unique. A null school_id also makes the
+    // row invisible to every school-scoped query, and a null academic_year
+    // defeats the index entirely — NULLs compare as distinct, so duplicates
+    // stop being caught.
+    throw new Error(
+      !schoolId
+        ? 'Missing school context — reload the page and try again.'
+        : "This school has no academic year set. Add one before assigning class teachers."
+    );
   }
   const { error: delErr } = await supabase
     .from('teacher_class')
@@ -173,7 +183,7 @@ export async function setSectionClassTeacher({
       is_primary: true,
       academic_year: academicYear || null,
       school_id: schoolId,
-    }, { onConflict: 'teacher_id,class_name,section' });
+    }, { onConflict: 'teacher_id,school_id,class_name,section,academic_year' });
 
   if (error) {
     if (error.code === '23505') {

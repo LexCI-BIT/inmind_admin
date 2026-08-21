@@ -33,6 +33,17 @@ export async function updateTeacher({ userId, patch }) {
 export async function setPrimaryClass({
   schoolId, teacherId, className, section, academicYear, replaceExisting = false,
 }) {
+  if (!schoolId || !academicYear) {
+    // Both are part of teacher_class_unique. A null school_id also makes the
+    // row invisible to every school-scoped query, and a null academic_year
+    // defeats the index entirely — NULLs compare as distinct, so duplicates
+    // stop being caught.
+    throw new Error(
+      !schoolId
+        ? 'Missing school context — reload the page and try again.'
+        : "This school has no academic year set. Add one before assigning class teachers."
+    );
+  }
   const { error: delErr } = await supabase
     .from('teacher_class')
     .delete()
@@ -63,7 +74,7 @@ export async function setPrimaryClass({
       is_primary: true,
       academic_year: academicYear || null,
       school_id: schoolId,
-    }, { onConflict: 'teacher_id,class_name,section' });
+    }, { onConflict: 'teacher_id,school_id,class_name,section,academic_year' });
 
   if (error) {
     // 23505 against the one-primary index means someone took the section
