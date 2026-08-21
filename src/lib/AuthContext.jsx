@@ -61,10 +61,18 @@ export function AuthProvider({ children }) {
     //   admin      -> schools_admin_read_own  -> exactly their own row
     // For an admin we still call my_school_id() and pin to it, so a future
     // policy change can never silently widen what the UI treats as "my school".
-    const { data: schools } = await supabase
+    const { data: schools, error: schoolsErr } = await supabase
       .from('v_schools_overview')
       .select('*')
       .order('name');
+
+    // Discarding this error rendered an empty console that looked like a
+    // school with no data, rather than a query that failed.
+    if (schoolsErr) {
+      setAuthError(schoolsErr.message || 'Could not load your school. Try again.');
+      apply({ ...INITIAL, status: 'signedOut' });
+      return;
+    }
 
     const list = schools ?? [];
     let activeSchoolId = null;
@@ -75,7 +83,17 @@ export function AuthProvider({ children }) {
         ? remembered
         : (list[0]?.school_id ?? null);
     } else {
-      const { data: mySchoolId } = await supabase.rpc('my_school_id');
+      // supabase.rpc() resolves with { data, error } instead of throwing, so
+      // an ignored error here left mySchoolId undefined and fell through to
+      // list[0] — quietly trusting the query result to define "my school",
+      // which is the exact substitution the call above exists to prevent.
+      // A failed call must stop, not degrade into the fallback.
+      const { data: mySchoolId, error: schoolIdErr } = await supabase.rpc('my_school_id');
+      if (schoolIdErr) {
+        setAuthError(schoolIdErr.message || 'Could not confirm which school you administer. Try again.');
+        apply({ ...INITIAL, status: 'signedOut' });
+        return;
+      }
       activeSchoolId = mySchoolId ?? list[0]?.school_id ?? null;
     }
 
