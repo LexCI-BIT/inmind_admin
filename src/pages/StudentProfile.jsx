@@ -246,6 +246,12 @@ export function StudentProfile() {
                   <Row label="Name" value={student.parent.full_name} />
                   <Row label="Mobile" value={student.parent.phone_number} mono />
                   <Row label="Contact email" value={student.parent.contact_email} />
+                  {student.siblingsUnknown && (
+                    <p className="text-[10px] text-gray-400 leading-relaxed mt-2">
+                      Couldn't check for linked siblings — this account may be
+                      shared with another child.
+                    </p>
+                  )}
                   {student.siblings.length > 0 && (
                     <p className="text-[10px] text-[#b9770e] leading-relaxed mt-2">
                       Also linked to{' '}

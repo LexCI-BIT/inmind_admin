@@ -53,6 +53,9 @@ export async function fetchStudentDetail({ schoolId, studentId }) {
   // affects every sibling — the UI has to say so before saving.
   let parent = null;
   let siblings = [];
+  // True when the sibling lookup failed, so the UI can say "could not check"
+  // rather than implying there are none.
+  let siblingsUnknown = false;
   const parentId = linkRes.data?.[0]?.parent_id ?? null;
 
   if (parentId) {
@@ -70,13 +73,27 @@ export async function fetchStudentDetail({ schoolId, studentId }) {
 
     parent = parentRes.data ?? null;
 
+    // A failure here must not blank the sibling list silently. An empty list
+    // renders as "this parent has no other children", which is the same
+    // screen as "we could not check" — and that difference is an admin
+    // editing a shared number and surprising a family they never saw.
+    if (sibRes.error) {
+      console.warn('[student] sibling link lookup failed:', sibRes.error.message);
+      siblingsUnknown = true;
+    }
+
     const otherIds = (sibRes.data ?? [])
       .map((r) => r.student_id)
       .filter((id) => id !== student.user_id);
 
     if (otherIds.length) {
-      const { data: sibNames } = await supabase
+      const { data: sibNames, error: sibNamesErr } = await supabase
         .from('users').select('id, full_name').in('id', otherIds);
+
+      if (sibNamesErr) {
+        console.warn('[student] sibling name lookup failed:', sibNamesErr.message);
+        siblingsUnknown = true;
+      }
       siblings = sibNames ?? [];
     }
   }
@@ -92,6 +109,7 @@ export async function fetchStudentDetail({ schoolId, studentId }) {
     credential: credRes.data?.[0] ?? null,
     parent,
     siblings,
+    siblingsUnknown,
   };
 }
 

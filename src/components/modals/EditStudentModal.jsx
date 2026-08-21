@@ -223,6 +223,16 @@ export function EditStudentModal({ isOpen, onClose, student, onSaved }) {
 
             {student.parent ? (
               <>
+                {student.siblingsUnknown && (
+                  <div className="mb-3 flex items-start gap-2 rounded-lg border border-[#d5d8dc] bg-[#f4f6f6] px-3 py-2.5">
+                    <Info className="w-3.5 h-3.5 text-[#7f8c8d] shrink-0 mt-0.5" />
+                    <p className="text-[10.5px] text-[#5d6d7e] leading-relaxed">
+                      Couldn't check for linked siblings. If this parent account is
+                      shared, changing these details affects the other children too.
+                    </p>
+                  </div>
+                )}
+
                 {student.siblings.length > 0 && (
                   <div className="mb-3 flex items-start gap-2 rounded-lg border border-[#f8c471] bg-[#fef5e7] px-3 py-2.5">
                     <Info className="w-3.5 h-3.5 text-[#b9770e] shrink-0 mt-0.5" />
