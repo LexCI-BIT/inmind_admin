@@ -5,7 +5,8 @@ import { LoadingCard, ErrorCard, EmptyCard, Breadcrumb, formatDate } from '../co
 import { useRoster } from '../lib/useRoster';
 import { useAuth } from '../lib/AuthContext';
 import { CreateSectionModal } from '../components/modals/CreateSectionModal';
-import { Users, CalendarClock, UserCircle2, AlertTriangle, Plus, Upload } from 'lucide-react';
+import { ClassTeacherControl } from '../components/ClassTeacherControl';
+import { Users, CalendarClock, AlertTriangle, Plus, Upload } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
   weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
@@ -142,27 +143,16 @@ export function GradeSections() {
                     </div>
                   )}
 
-                  {/* Class teacher */}
-                  <div className="flex items-center justify-between bg-white border border-gray-200 rounded-xl p-3 mb-3 shadow-sm">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="size-[36px] rounded-full bg-gray-100 grid place-items-center overflow-hidden border border-gray-200 shrink-0">
-                        <UserCircle2 className="w-5 h-5 text-gray-400" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[8px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">
-                          Class Teacher
-                        </p>
-                        <p className="text-[12px] font-bold text-gray-900 leading-none mt-1 truncate">
-                          {primary?.full_name || (primary ? 'Unnamed teacher' : 'Not assigned')}
-                        </p>
-                      </div>
-                    </div>
-                    {section.teachers.length > 1 && (
-                      <span className="text-[10px] font-bold text-gray-400 shrink-0">
-                        +{section.teachers.length - 1}
-                      </span>
-                    )}
-                  </div>
+                  {/* Class teacher — assignable in place */}
+                  <ClassTeacherControl
+                    variant="card"
+                    schoolId={activeSchoolId}
+                    className={section.class_name}
+                    section={section.section}
+                    teacher={primary}
+                    academicYear={section.cohort?.academic_year || activeSchool?.academic_year}
+                    onChanged={reload}
+                  />
 
                   <div className="bg-white border border-gray-200 rounded-xl p-3 shadow-sm flex items-start justify-between mb-4">
                     <div>

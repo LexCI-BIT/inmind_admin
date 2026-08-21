@@ -4,6 +4,7 @@ import { Header } from '../components/Header';
 import { FilterStudentsModal } from '../components/modals/FilterStudentsModal';
 import { AddStudentsModal } from '../components/modals/AddStudentsModal';
 import { AddStudentModal } from '../components/modals/AddStudentModal';
+import { ClassTeacherControl } from '../components/ClassTeacherControl';
 import {
   LoadingCard, ErrorCard, EmptyCard, Breadcrumb, formatDate,
   StatusPill, CredentialPill, LoginId,
@@ -12,7 +13,7 @@ import { useRoster } from '../lib/useRoster';
 import { useAuth } from '../lib/AuthContext';
 import { credentialState, byText, sectionKey } from '../lib/queries';
 import {
-  Users, CalendarClock, Filter, Search, UserCircle2, AlertTriangle,
+  Users, CalendarClock, Filter, Search, AlertTriangle,
   KeyRound, DoorOpen, Armchair, Activity, Zap, TrendingDown, Plus,
 } from 'lucide-react';
 
@@ -184,10 +185,14 @@ export function SectionDetail() {
               </div>
 
               <div className="grid grid-cols-2 gap-3 mb-5 relative z-10">
-                <HeroTile
-                  label="Class Teacher"
-                  value={primaryTeacher?.full_name || (primaryTeacher ? 'Unnamed' : 'Not assigned')}
-                  Icon={UserCircle2}
+                <ClassTeacherControl
+                  variant="hero"
+                  schoolId={activeSchoolId}
+                  className={section.class_name}
+                  section={section.section}
+                  teacher={primaryTeacher}
+                  academicYear={section.cohort?.academic_year || activeSchool?.academic_year}
+                  onChanged={reload}
                 />
                 <HeroTile label="Room" value={section.cohort?.room || 'Not set'} Icon={DoorOpen} />
                 <HeroTile label="Students" value={rows.length} Icon={Users} />

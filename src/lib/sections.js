@@ -77,3 +77,99 @@ export async function fetchAssignableTeachers(schoolId) {
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/**
+ * Active teachers annotated with the class they already hold.
+ *
+ * Holding a class means an is_primary row for some section. A teacher can be
+ * a SUBJECT teacher (is_primary = false) of any number of sections and stay
+ * eligible — the exclusion is on is_primary only, because a class teacher is
+ * a single pastoral role, not a timetable entry.
+ */
+export async function fetchClassTeacherCandidates(schoolId) {
+  const [teachersRes, primaryRes] = await Promise.all([
+    supabase
+      .from('teachers')
+      .select('user_id, status, users:user_id (full_name, email)')
+      .eq('school_id', schoolId)
+      .eq('status', 'Active'),
+    supabase
+      .from('teacher_class')
+      .select('teacher_id, class_name, section')
+      .eq('school_id', schoolId)
+      .eq('is_primary', true),
+  ]);
+
+  if (teachersRes.error) throw teachersRes.error;
+  if (primaryRes.error) throw primaryRes.error;
+
+  const holdsBy = new Map(
+    (primaryRes.data ?? []).map((a) => [a.teacher_id, `${a.class_name}-${a.section}`])
+  );
+
+  const candidates = (teachersRes.data ?? [])
+    .map((t) => ({
+      user_id: t.user_id,
+      name: t.users?.full_name?.trim() || t.users?.email || 'Unnamed teacher',
+      email: t.users?.email ?? null,
+      holds: holdsBy.get(t.user_id) ?? null,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return { candidates, totalActive: candidates.length };
+}
+
+/**
+ * Sets the class teacher for one section.
+ *
+ * Delete-then-insert, in that order, so a reassignment never trips
+ * uq_teacher_class_one_primary — the incumbent's row is gone before the new
+ * one lands. Only THIS section's primary row is touched; the teacher's
+ * subject assignments elsewhere are left alone.
+ */
+export async function setSectionClassTeacher({
+  schoolId, className, section, teacherId, academicYear,
+}) {
+  const { error: delErr } = await supabase
+    .from('teacher_class')
+    .delete()
+    .eq('school_id', schoolId)
+    .eq('class_name', className)
+    .eq('section', section)
+    .eq('is_primary', true);
+
+  if (delErr) throw delErr;
+
+  const { error } = await supabase
+    .from('teacher_class')
+    .upsert({
+      teacher_id: teacherId,
+      class_name: className,
+      section,
+      is_primary: true,
+      academic_year: academicYear || null,
+      school_id: schoolId,
+    }, { onConflict: 'teacher_id,class_name,section' });
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error(
+        `${className}-${section} already has a class teacher — remove them first.`
+      );
+    }
+    throw error;
+  }
+}
+
+/** Clears the class teacher for one section, leaving subject roles intact. */
+export async function removeSectionClassTeacher({ schoolId, className, section }) {
+  const { error } = await supabase
+    .from('teacher_class')
+    .delete()
+    .eq('school_id', schoolId)
+    .eq('class_name', className)
+    .eq('section', section)
+    .eq('is_primary', true);
+
+  if (error) throw error;
+}
