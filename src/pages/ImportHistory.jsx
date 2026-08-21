@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Header } from '../components/Header';
 import { LoadingCard, ErrorCard, EmptyCard, Breadcrumb, formatDate } from '../components/ui';
 import { useAuth } from '../lib/AuthContext';
-import { fetchBatches } from '../lib/importApi';
+import { fetchBatches, expireStaleBatches } from '../lib/importApi';
 import { History, ChevronRight, Info } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
@@ -35,7 +35,12 @@ export function ImportHistory() {
   const load = useCallback(() => {
     if (!activeSchoolId) { setLoading(false); return; }
     setLoading(true);
-    fetchBatches(activeSchoolId, 50)
+    // Sweep first so the list never shows a stale 'previewed' batch as though
+    // it were still committable. The database guard is the real one; this just
+    // makes the screen agree with it.
+    expireStaleBatches()
+      .catch(() => {})
+      .then(() => fetchBatches(activeSchoolId, 50))
       .then((b) => { setBatches(b); setError(''); })
       .catch((e) => setError(e?.message || 'Could not load import history.'))
       .finally(() => setLoading(false));

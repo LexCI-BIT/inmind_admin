@@ -8,17 +8,29 @@ import { supabase } from './supabase';
  *   room, capacity
  */
 
+/**
+ * Existing sections keyed by class|section|academic_year.
+ *
+ * The year is part of the key because uq_cohorts_school_class_section is
+ * (school_id, class_name, section, academic_year) — the SAME section may
+ * exist again in a new academic year. Keying on class|section alone would
+ * refuse to create 9-A for next year while this year's 9-A exists.
+ *
+ * A database trigger uppercases and trims class_name/section on every write
+ * path, so these keys are already canonical — no case folding needed.
+ */
 export async function fetchExistingSections(schoolId) {
   const { data, error } = await supabase
     .from('cohorts')
-    .select('class_name, section')
+    .select('class_name, section, academic_year')
     .eq('school_id', schoolId);
 
   if (error) throw error;
-  // A database trigger uppercases and trims class_name/section on every write
-  // path, so these keys are already canonical — no case folding needed.
-  return new Set((data ?? []).map((c) => `${c.class_name}|${c.section}`));
+  return new Set((data ?? []).map((c) => sectionYearKey(c.class_name, c.section, c.academic_year)));
 }
+
+export const sectionYearKey = (className, section, academicYear) =>
+  `${String(className ?? '').toUpperCase()}|${String(section ?? '').toUpperCase()}|${academicYear ?? ''}`;
 
 export async function createSection({ schoolId, className, section, programmeStartDate, academicYear, room, capacity }) {
   const { data, error } = await supabase
@@ -46,6 +58,12 @@ export async function createSection({ schoolId, className, section, programmeSta
  * caller reports that rather than rolling the section back.
  */
 export async function assignClassTeacher({ schoolId, teacherId, className, section, academicYear }) {
+  if (!schoolId) {
+    // A teacher_class row with a null school_id is invisible to every
+    // school-scoped query and to the delete paths that clean these up, so it
+    // becomes silent dead data. Refuse rather than write one.
+    throw new Error('Missing school context — reload the page and try again.');
+  }
   const { error } = await supabase
     .from('teacher_class')
     .upsert({
@@ -130,6 +148,12 @@ export async function fetchClassTeacherCandidates(schoolId) {
 export async function setSectionClassTeacher({
   schoolId, className, section, teacherId, academicYear,
 }) {
+  if (!schoolId) {
+    // A teacher_class row with a null school_id is invisible to every
+    // school-scoped query and to the delete paths that clean these up, so it
+    // becomes silent dead data. Refuse rather than write one.
+    throw new Error('Missing school context — reload the page and try again.');
+  }
   const { error: delErr } = await supabase
     .from('teacher_class')
     .delete()
@@ -163,6 +187,12 @@ export async function setSectionClassTeacher({
 
 /** Clears the class teacher for one section, leaving subject roles intact. */
 export async function removeSectionClassTeacher({ schoolId, className, section }) {
+  if (!schoolId) {
+    // A teacher_class row with a null school_id is invisible to every
+    // school-scoped query and to the delete paths that clean these up, so it
+    // becomes silent dead data. Refuse rather than write one.
+    throw new Error('Missing school context — reload the page and try again.');
+  }
   const { error } = await supabase
     .from('teacher_class')
     .delete()

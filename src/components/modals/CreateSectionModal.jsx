@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import {
   createSection, fetchExistingSections, assignClassTeacher, fetchAssignableTeachers,
+  sectionYearKey,
 } from '../../lib/sections';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -74,8 +75,13 @@ export function CreateSectionModal({
     if (!grade) { setError('Choose a grade.'); return; }
     if (!name) { setError('Enter a section name.'); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) { setError('Choose a programme start date.'); return; }
-    if (existing.has(`${grade.toUpperCase()}|${name.toUpperCase()}`)) {
-      setError(`Grade ${grade} section ${name} already exists.`);
+    // Scoped to the academic year: the same section may legitimately exist
+    // again next year, and the database index allows exactly that.
+    if (existing.has(sectionYearKey(grade, name, school?.academic_year))) {
+      setError(
+        `Grade ${grade} section ${name} already exists` +
+        `${school?.academic_year ? ` for ${school.academic_year}` : ''}.`
+      );
       return;
     }
     const seats = capacity.trim() === '' ? null : Number(capacity);

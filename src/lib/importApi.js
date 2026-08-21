@@ -183,3 +183,15 @@ export async function createRecordManually({ kind, schoolId, createdBy, row, con
 
 export const createStudentManually = (args) => createRecordManually({ ...args, kind: 'students' });
 export const createTeacherManually = (args) => createRecordManually({ ...args, kind: 'teachers' });
+
+/**
+ * Cancels previewed/validating batches older than 24h.
+ *
+ * The database function is the authority — this is only called so the history
+ * screen does not display a stale batch as if it were still committable.
+ */
+export async function expireStaleBatches() {
+  const { data, error } = await supabase.rpc('expire_stale_import_batches');
+  if (error) throw error;
+  return data ?? 0;
+}
