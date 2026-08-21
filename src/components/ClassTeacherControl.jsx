@@ -59,7 +59,7 @@ function Picker({ isOpen, onClose, schoolId, className, section, current, academ
     setBusy(true);
     setError('');
     try {
-      await removeSectionClassTeacher({ schoolId, className, section });
+      await removeSectionClassTeacher({ schoolId, className, section, academicYear });
       onDone?.();
       onClose();
     } catch (err) {

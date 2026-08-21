@@ -33,6 +33,17 @@ export const sectionYearKey = (className, section, academicYear) =>
   `${String(className ?? '').toUpperCase()}|${String(section ?? '').toUpperCase()}|${academicYear ?? ''}`;
 
 export async function createSection({ schoolId, className, section, programmeStartDate, academicYear, room, capacity }) {
+  if (!schoolId || !academicYear) {
+    // academic_year is part of uq_cohorts_school_class_section. A null there
+    // compares as distinct, so it would let a duplicate section through the
+    // very index meant to stop one.
+    throw new Error(
+      !schoolId
+        ? 'Missing school context — reload the page and try again.'
+        : 'This school has no academic year set. Add one before creating classes.'
+    );
+  }
+
   const { data, error } = await supabase
     .from('cohorts')
     .insert({
@@ -40,7 +51,7 @@ export async function createSection({ schoolId, className, section, programmeSta
       class_name: String(className).trim(),
       section: String(section).trim(),
       programme_start_date: programmeStartDate,
-      academic_year: academicYear || null,
+      academic_year: academicYear,
       room: room?.trim() || null,
       capacity: Number.isFinite(capacity) ? capacity : null,
     })
@@ -76,7 +87,7 @@ export async function assignClassTeacher({ schoolId, teacherId, className, secti
       class_name: String(className).trim(),
       section: String(section).trim(),
       is_primary: true,
-      academic_year: academicYear || null,
+      academic_year: academicYear,
       school_id: schoolId,
     }, { onConflict: 'teacher_id,school_id,class_name,section,academic_year' });
 
@@ -170,6 +181,7 @@ export async function setSectionClassTeacher({
     .eq('school_id', schoolId)
     .eq('class_name', className)
     .eq('section', section)
+    .eq('academic_year', academicYear)
     .eq('is_primary', true);
 
   if (delErr) throw delErr;
@@ -181,7 +193,7 @@ export async function setSectionClassTeacher({
       class_name: className,
       section,
       is_primary: true,
-      academic_year: academicYear || null,
+      academic_year: academicYear,
       school_id: schoolId,
     }, { onConflict: 'teacher_id,school_id,class_name,section,academic_year' });
 
@@ -196,12 +208,12 @@ export async function setSectionClassTeacher({
 }
 
 /** Clears the class teacher for one section, leaving subject roles intact. */
-export async function removeSectionClassTeacher({ schoolId, className, section }) {
-  if (!schoolId) {
-    // A teacher_class row with a null school_id is invisible to every
-    // school-scoped query and to the delete paths that clean these up, so it
-    // becomes silent dead data. Refuse rather than write one.
-    throw new Error('Missing school context — reload the page and try again.');
+export async function removeSectionClassTeacher({ schoolId, className, section, academicYear }) {
+  if (!schoolId || !academicYear) {
+    // Class teacher is a per-year role, so a removal has to name the year it
+    // is removing from — without it this would clear every year's assignment
+    // for the section, not just this one.
+    throw new Error('Missing school or academic year — reload the page and try again.');
   }
   const { error } = await supabase
     .from('teacher_class')
@@ -209,6 +221,7 @@ export async function removeSectionClassTeacher({ schoolId, className, section }
     .eq('school_id', schoolId)
     .eq('class_name', className)
     .eq('section', section)
+    .eq('academic_year', academicYear)
     .eq('is_primary', true);
 
   if (error) throw error;

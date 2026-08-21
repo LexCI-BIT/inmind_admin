@@ -130,20 +130,40 @@ export async function updateParentContact({ parentId, full_name, phone_number, c
 /**
  * Moves a student to another section.
  *
- * Two writes, both required: students.class_name/.section are what cohort
- * resolution and RLS read, and the enrollments row is the per-year record.
- * The enrollment is UPDATED, never inserted — enrollments_unique is
- * (student_id, academic_year), so an insert for the same year would fail.
+ * Three writes. students.class_name/.section are what cohort resolution and
+ * RLS read; the enrollments row is the per-year record; and any OTHER year
+ * still flagged current is stood down first, because
+ * uq_enrollments_one_current permits one current enrolment per student.
+ *
+ * The target year's row is updated when it exists and inserted when it does
+ * not — enrollments_unique is (student_id, academic_year), so a second row
+ * for the same year could never be created anyway.
  */
 export async function moveStudentSection({
   userId, schoolId, className, section, academicYear, rollNumber,
 }) {
+  if (!schoolId || !academicYear) {
+    throw new Error('Missing school or academic year — reload the page and try again.');
+  }
+
   const { error: sErr } = await supabase
     .from('students')
     .update({ class_name: className, section })
     .eq('user_id', userId);
 
   if (sErr) throw sErr;
+
+  // uq_enrollments_one_current allows a single current enrolment per student,
+  // so any other year still flagged current has to be stood down BEFORE the
+  // target row is raised — otherwise the update trips the index.
+  const { error: standDownErr } = await supabase
+    .from('enrollments')
+    .update({ is_current: false })
+    .eq('student_id', userId)
+    .eq('is_current', true)
+    .neq('academic_year', academicYear);
+
+  if (standDownErr) throw standDownErr;
 
   const { data: existing, error: findErr } = await supabase
     .from('enrollments')

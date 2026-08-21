@@ -48,6 +48,7 @@ export async function setPrimaryClass({
     .from('teacher_class')
     .delete()
     .eq('teacher_id', teacherId)
+    .eq('academic_year', academicYear)
     .eq('is_primary', true);
 
   if (delErr) throw delErr;
@@ -61,6 +62,7 @@ export async function setPrimaryClass({
       .eq('school_id', schoolId)
       .eq('class_name', className)
       .eq('section', section)
+      .eq('academic_year', academicYear)
       .eq('is_primary', true);
     if (demoteErr) throw demoteErr;
   }
@@ -72,7 +74,7 @@ export async function setPrimaryClass({
       class_name: className,
       section,
       is_primary: true,
-      academic_year: academicYear || null,
+      academic_year: academicYear,
       school_id: schoolId,
     }, { onConflict: 'teacher_id,school_id,class_name,section,academic_year' });
 
