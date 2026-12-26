@@ -178,7 +178,9 @@ export async function createRecordManually({ kind, schoolId, createdBy, row, con
     return { ok: false, errors: [reason], warnings: validated[0].warnings };
   }
 
-  return { ok: true, response, warnings: validated[0].warnings };
+  // The server can add its own, such as a class that could not be saved.
+  const warnings = [...validated[0].warnings, ...(response.created?.[0]?.warnings ?? [])];
+  return { ok: true, response, warnings };
 }
 
 export const createStudentManually = (args) => createRecordManually({ ...args, kind: 'students' });

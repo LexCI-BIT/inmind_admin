@@ -462,6 +462,16 @@ export function ImportFlow({ scope }) {
               </div>
             )}
 
+            {(commitResult.created ?? []).some((c) => c.warnings?.length > 0) && (
+              <div className="no-print mb-4 rounded-[16px] border border-[#f8c471] bg-[#fef5e7] p-4">
+                {commitResult.created.flatMap((c) => (c.warnings ?? []).map((w, i) => (
+                  <p key={`${c.row_number}-${i}`} className="text-[10.5px] font-medium text-[#8a6116] leading-snug">
+                    #{c.row_number}: {w}
+                  </p>
+                )))}
+              </div>
+            )}
+
             {slips.length > 0 && (
               <CredentialSlips slips={slips} schoolName={activeSchool?.name} schoolCode={activeSchool?.code} />
             )}
