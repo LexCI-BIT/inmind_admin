@@ -12,6 +12,7 @@ import {
 import { useRoster } from '../lib/useRoster';
 import { useAuth } from '../lib/AuthContext';
 import { credentialState, byText, sectionKey } from '../lib/queries';
+import { ReissuePanel } from '../components/ReissuePanel';
 import {
   Users, CalendarClock, Filter, Search, AlertTriangle,
   KeyRound, DoorOpen, Armchair, Activity, Zap, TrendingDown, Plus,
@@ -89,6 +90,18 @@ export function SectionDetail() {
 
   const [filterOpen, setFilterOpen] = useState(false);
   const [addChooserOpen, setAddChooserOpen] = useState(false);
+  // Selection mode rather than checkboxes inside the row: each row is a
+  // <button> that navigates, and nesting a checkbox inside one is invalid and
+  // unclickable. Toggling the mode changes what a row tap means instead.
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState(() => new Set());
+  const [reissueOpen, setReissueOpen] = useState(false);
+
+  const toggleOne = (id) => setSelected((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
   const [addStudentOpen, setAddStudentOpen] = useState(false);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [search, setSearch] = useState('');
@@ -347,6 +360,47 @@ export function SectionDetail() {
               </button>
             </div>
 
+            {/* Bulk reissue. A teacher hands out thirty slips and five go
+                missing, so the selection produces ONE printable sheet rather
+                than making the admin repeat a per-row action thirty times. */}
+            {rows.length > 0 && (
+              <div className="mb-3 flex items-center gap-2 flex-wrap">
+                {!selectMode ? (
+                  <button
+                    onClick={() => { setSelectMode(true); setSelected(new Set()); }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-2 text-[12px] font-bold text-gray-700 hover:bg-gray-50"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" /> Reissue login codes
+                  </button>
+                ) : (
+                  <>
+                    <span className="text-[12px] font-bold text-gray-700">
+                      {selected.size} selected
+                    </span>
+                    <button
+                      onClick={() => setSelected(new Set(visible.map((v) => v.user_id)))}
+                      className="rounded-xl border border-gray-200 bg-white px-3 py-2 text-[12px] font-bold text-gray-700 hover:bg-gray-50"
+                    >
+                      Select all {visible.length}
+                    </button>
+                    <button
+                      onClick={() => setReissueOpen(true)}
+                      disabled={selected.size === 0}
+                      className="rounded-xl bg-[#0e3a56] hover:bg-[#1a5276] px-3 py-2 text-[12px] font-bold text-white disabled:opacity-40"
+                    >
+                      Reissue {selected.size || ''}
+                    </button>
+                    <button
+                      onClick={() => { setSelectMode(false); setSelected(new Set()); }}
+                      className="rounded-xl px-3 py-2 text-[12px] font-bold text-gray-500 hover:text-gray-800"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
             {rows.length === 0 ? (
               <div className="rounded-[16px] border border-dashed border-gray-300 bg-white px-4 py-8 text-center">
                 <Users className="w-6 h-6 text-gray-300 mx-auto mb-2" />
@@ -372,12 +426,31 @@ export function SectionDetail() {
                     <button
                       key={s.id}
                       onClick={() =>
-                        navigate(`/classes/${encodeURIComponent(gradeId)}/${encodeURIComponent(sectionId)}/student/${s.id}`)
+                        selectMode
+                          ? toggleOne(s.user_id)
+                          : navigate(`/classes/${encodeURIComponent(gradeId)}/${encodeURIComponent(sectionId)}/student/${s.id}`)
                       }
+                      aria-pressed={selectMode ? selected.has(s.user_id) : undefined}
                       className={`w-full text-left px-4 py-3 flex items-center gap-3 active:bg-gray-100 transition ${
-                        i % 2 === 0 ? 'bg-white' : 'bg-[#f7f8fa]'
+                        selectMode && selected.has(s.user_id)
+                          ? 'bg-[#eaf2f8]'
+                          : i % 2 === 0 ? 'bg-white' : 'bg-[#f7f8fa]'
                       }`}
                     >
+                      {selectMode && (
+                        <span className={`shrink-0 size-[18px] rounded-[5px] border-2 grid place-items-center ${
+                          selected.has(s.user_id)
+                            ? 'bg-[#1a5276] border-[#1a5276]'
+                            : 'border-gray-300 bg-white'
+                        }`}>
+                          {selected.has(s.user_id) && (
+                            <svg viewBox="0 0 24 24" className="w-3 h-3 text-white" fill="none"
+                                 stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
+                              <polyline points="20 6 9 17 4 12" />
+                            </svg>
+                          )}
+                        </span>
+                      )}
                       <div className="size-9 rounded-full bg-[#e8f4fc] grid place-items-center shrink-0 text-[12px] font-bold text-[#1a5276]">
                         {(s.full_name || s.login_id || '?').trim().charAt(0).toUpperCase()}
                       </div>
@@ -429,6 +502,24 @@ export function SectionDetail() {
         uploadTo={`/classes/${encodeURIComponent(gradeId)}/${encodeURIComponent(sectionId)}/import`}
         onAddManually={() => setAddStudentOpen(true)}
       />
+
+      {reissueOpen && (
+        <ReissuePanel
+          people={rows
+            .filter((r) => selected.has(r.user_id))
+            .map((r) => ({
+              user_id: r.user_id,
+              name: r.full_name || r.login_id,
+              login_id: r.login_id,
+              role: 'student',
+              group: `Grade ${gradeId} · Section ${sectionId}`,
+            }))}
+          schoolName={activeSchool?.name}
+          schoolCode={activeSchool?.code}
+          onDone={() => { setSelectMode(false); setSelected(new Set()); }}
+          onClose={() => setReissueOpen(false)}
+        />
+      )}
 
       <AddStudentModal
         isOpen={addStudentOpen}

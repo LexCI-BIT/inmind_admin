@@ -263,3 +263,50 @@ export async function fetchRoster(schoolId) {
     grades: buildGrades(sections),
   };
 }
+
+/**
+ * Reissue a one-time login code.
+ *
+ * reissue_credential enforces the boundary itself: a school admin may only
+ * reissue within their own school and it raises 42501 otherwise, so this does
+ * not police it — it surfaces the error if it ever fires.
+ *
+ * The new code is returned ONCE. Only a hash is stored, so a lost slip is
+ * replaced, never recovered, and reissuing clears redeemed_at so the
+ * credential column flips back to unused.
+ */
+export async function reissueCredential(userId) {
+  const { data, error } = await supabase.rpc('reissue_credential', { p_user_id: userId });
+  if (error) throw error;
+  return data;
+}
+
+/**
+ * Reissue for several people at once.
+ *
+ * A teacher hands out thirty slips and five go missing — that is the real
+ * workflow, so this returns one printable sheet rather than making the admin
+ * repeat a single-row action. Failures are collected per person instead of
+ * aborting the batch: one blocked account should not cost the other
+ * twenty-nine their codes.
+ */
+export async function reissueMany(people) {
+  const slips = [];
+  const failures = [];
+  for (const p of people) {
+    try {
+      const code = await reissueCredential(p.user_id);
+      slips.push({
+        name: p.name,
+        login_id: p.login_id,
+        credential_code: code,
+        expires_at: null,
+        role: p.role || 'student',
+        group: p.group || 'Reissued',
+      });
+    } catch (e) {
+      failures.push({ name: p.name, message: e.message || String(e) });
+    }
+  }
+  return { slips, failures };
+}
