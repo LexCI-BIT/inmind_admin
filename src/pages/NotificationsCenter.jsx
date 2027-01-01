@@ -1,379 +1,503 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Header } from '../components/Header';
-import { 
-  Send, Clock, Users, Mail, Bell, MessageSquare, 
-  Smartphone, AlertTriangle, Edit3, Calendar, 
-  Save, History, ChevronLeft, ChevronRight,
-  Trophy, BookOpen, FileText, CheckCircle2,
-  Clock4
+import { LoadingCard, ErrorCard, EmptyCard, Breadcrumb } from '../components/ui';
+import { useAuth } from '../lib/AuthContext';
+import {
+  AUDIENCES, BODY_MAX, LIST_MAX, TITLE_MAX, audienceLabel, deleteAnnouncement, errorText, fetchAnnouncements,
+  formatIndia, fromIndiaInputs, indiaDateLine, saveAnnouncement, textLength, toIndiaInputs,
+} from '../lib/announcements';
+import {
+  Send, Users, Mail, Bell, Edit3, Save, Clock4, Trash2, Pencil, AlertCircle, CheckCircle2, AlertTriangle,
 } from 'lucide-react';
 
-const today = new Date();
-const dateStr = today.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const PAGE = 20;
+const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
-const MOCK_HISTORY = [
-  { id: 1, title: 'Term 1 PTM Schedule', audience: 'All Parents', status: 'Sent', date: '11 Aug, 9:00 AM', reach: '1,240', channels: ['Email', 'SMS', 'In-App'], icon: Users, iconColor: 'text-[#2980b9]', iconBg: 'bg-[#e8f4fc]' },
-  { id: 2, title: 'Mid-Term Exam', audience: 'Students & Parents', status: 'Sent', date: '09 Aug, 4:30 PM', reach: '980', channels: ['Email', 'In-App'], icon: BookOpen, iconColor: 'text-[#1a5276]', iconBg: 'bg-[#e8f4fc]' },
-  { id: 3, title: 'Heavy Rain — Closure', audience: 'All School', status: 'Sent', date: '07 Aug, 6:00 AM', reach: '1,420', channels: ['Email', 'SMS', 'In-App'], icon: AlertTriangle, iconColor: 'text-[#d35400]', iconBg: 'bg-[#fdf2e9]', isAlert: true },
-  { id: 4, title: 'Inter-House Sports', audience: 'All School', status: 'Sent', date: '05 Aug, 11:00 AM', reach: '1,180', channels: ['Email', 'In-App'], icon: Trophy, iconColor: 'text-[#2980b9]', iconBg: 'bg-[#e8f4fc]' },
-  { id: 5, title: 'Term 2 Fee Due', audience: 'All Parents', status: 'Scheduled', date: '15 Aug, 9:00 AM', reach: '—', channels: ['Email', 'SMS'], icon: FileText, iconColor: 'text-[#f39c12]', iconBg: 'bg-[#fef5e7]', isScheduled: true },
-];
+const people = (n) => `${n.toLocaleString('en-IN')} ${n === 1 ? 'person' : 'people'}`;
 
-export function NotificationsCenter({ onMenuClick }) {
-  const [channels, setChannels] = useState({ email: true, sms: true, push: false, inApp: true });
-  const [scheduleForLater, setScheduleForLater] = useState(true);
+const blankMessage = () => ({
+  // One key for each message, kept through retries, so a retry never sends twice.
+  key: crypto.randomUUID(),
+  title: '', body: '', audience: 'parents', later: false, date: '', time: '', editing: null,
+});
 
-  const toggleChannel = (key) => {
-    setChannels(prev => ({ ...prev, [key]: !prev[key] }));
+const INPUT = 'w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-[12px] font-medium text-gray-900 focus:outline-none focus:border-[#1a5276] disabled:bg-gray-50';
+const LABEL = 'block text-[9px] font-bold text-[#1a2b3c] uppercase tracking-wider mb-1.5';
+
+function StatTile({ label, value, note, Icon, color, tint }) {
+  return (
+    <div className="bg-white rounded-[16px] p-4 shadow-sm border border-gray-100/50 relative overflow-hidden flex flex-col justify-between min-h-[96px]">
+      <div className="absolute -right-4 -top-4 w-24 h-24 rounded-full blur-[2px]" style={{ background: tint }} />
+      <div className="relative z-10 flex justify-between items-start mb-2">
+        <div>
+          <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-1">{label}</p>
+          <p className="text-[28px] font-bold leading-none" style={{ color }}>{value}</p>
+        </div>
+        <div className="size-8 rounded-xl grid place-items-center shadow-sm" style={{ background: color }}>
+          <Icon className="w-4 h-4 text-white" />
+        </div>
+      </div>
+      <p className="relative z-10 text-[9px] text-gray-500">{note}</p>
+    </div>
+  );
+}
+
+function Notice({ notice }) {
+  if (!notice) return null;
+  const Icon = notice.ok ? CheckCircle2 : AlertCircle;
+  return (
+    <div
+      role={notice.ok ? 'status' : 'alert'}
+      className={`flex items-start gap-2 rounded-lg border px-3 py-2.5 ${notice.ok ? 'border-[#a9dfbf] bg-[#eafaf1]' : 'border-red-200 bg-red-50'}`}
+    >
+      <Icon className={`w-4 h-4 shrink-0 mt-px ${notice.ok ? 'text-[#1e8449]' : 'text-red-500'}`} />
+      <p className={`text-[11.5px] font-medium leading-snug ${notice.ok ? 'text-[#1e8449]' : 'text-red-700'}`}>{notice.text}</p>
+    </div>
+  );
+}
+
+function ConfirmDialog({ title, children, confirmLabel, busyLabel, busy, danger, error, onConfirm, onClose }) {
+  return (
+    <>
+      <div className="fixed inset-0 bg-[#0e3a56]/70 z-40" onClick={busy ? undefined : onClose} />
+      <div className="fixed inset-0 z-50 grid place-items-center px-4 py-6 pointer-events-none">
+        <div role="alertdialog" aria-modal="true" aria-label={title} className="w-full max-w-[360px] max-h-full overflow-y-auto rounded-[14px] bg-white shadow-2xl pointer-events-auto px-5 py-5">
+          <h2 className="text-[15px] font-bold text-gray-900 leading-tight mb-2">{title}</h2>
+          <div className="text-[12px] text-gray-600 leading-relaxed mb-4">{children}</div>
+          {error && <div className="mb-4"><Notice notice={{ ok: false, text: error }} /></div>}
+          <div className="flex gap-2.5">
+            <button
+              type="button" autoFocus onClick={onClose} disabled={busy}
+              className="flex-1 rounded-lg border border-gray-200 py-2.5 text-[12.5px] font-bold text-gray-600 hover:bg-gray-50 transition-colors disabled:opacity-40"
+            >
+              Go back
+            </button>
+            <button
+              type="button" onClick={onConfirm} disabled={busy}
+              className={`flex-1 rounded-lg py-2.5 text-[12.5px] font-bold text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${danger ? 'bg-[#b03a2e] hover:bg-[#922b21]' : 'bg-[#1a5276] hover:bg-[#154360]'}`}
+            >
+              {busy ? busyLabel : confirmLabel}
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+const STATUS = {
+  draft: { label: 'Draft', when: 'Last saved', Icon: Edit3, tone: 'text-gray-600 bg-gray-100', border: '' },
+  scheduled: { label: 'Scheduled', when: 'Goes out', Icon: Clock4, tone: 'text-[#b9770e] bg-[#fef5e7]', border: 'border-l-4 border-l-[#f39c12]' },
+  sent: { label: 'Sent', when: 'Sent', Icon: CheckCircle2, tone: 'text-[#1e8449] bg-[#eafaf1]', border: '' },
+};
+
+function HistoryItem({ item, busy, onEdit, onDelete }) {
+  const s = STATUS[item.status];
+  const sent = item.status === 'sent';
+  return (
+    <div className={`bg-white rounded-[16px] shadow-sm border border-gray-100/50 p-4 ${s.border}`}>
+      <div className="flex items-start justify-between gap-2 mb-2">
+        <div className="min-w-0">
+          <h4 className="text-[13px] font-bold text-[#1a2b3c] leading-tight break-words">{item.title}</h4>
+          <p className="text-[10px] text-gray-500 mt-0.5">
+            To: {audienceLabel(item.audience)}{item.by_name ? ` · By ${item.by_name}` : ''}
+          </p>
+        </div>
+        <span className={`text-[9px] font-bold px-2 py-1 rounded-full flex items-center gap-1 shrink-0 ${s.tone}`}>
+          <s.Icon className="w-3 h-3" /> {s.label}
+        </span>
+      </div>
+
+      <p className="text-[11.5px] text-gray-600 leading-relaxed whitespace-pre-wrap break-words mb-3">{item.body}</p>
+
+      <div className={`grid gap-2 ${sent ? 'grid-cols-[2fr_1fr_1fr]' : 'grid-cols-1'}`}>
+        {[
+          [s.when, formatIndia(sent ? item.sent_at : item.status === 'scheduled' ? item.send_at : item.updated_at)],
+          ...(sent ? [['Reached', (item.reach ?? 0).toLocaleString('en-IN')], ['Read', (item.read_count ?? 0).toLocaleString('en-IN')]] : []),
+        ].map(([label, value]) => (
+          <div key={label} className="bg-gray-50 rounded-lg p-2.5">
+            <p className="text-[8px] font-bold text-gray-500 uppercase tracking-wider mb-1">{label}</p>
+            <p className="text-[11px] font-bold text-gray-900">{value}</p>
+          </div>
+        ))}
+      </div>
+
+      {!sent && (
+        <div className="flex justify-end gap-2 mt-3">
+          <button
+            onClick={onEdit} disabled={busy}
+            className="flex items-center gap-1.5 px-3 py-1.5 border border-gray-200 rounded-lg text-[11px] font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-40"
+          >
+            <Pencil className="w-3 h-3" /> Edit
+          </button>
+          <button
+            onClick={onDelete} disabled={busy}
+            className="flex items-center gap-1.5 px-3 py-1.5 border border-[#f5b7b1] rounded-lg text-[11px] font-bold text-[#b03a2e] hover:bg-[#fdedec] disabled:opacity-40"
+          >
+            <Trash2 className="w-3 h-3" /> Delete
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SchoolNotifications({ schoolId, schoolName }) {
+  const [page, setPage] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [limit, setLimit] = useState(PAGE);
+
+  const [msg, setMsg] = useState(blankMessage);
+  const [busy, setBusy] = useState('');       // '' | check | draft | send | schedule | delete
+  const [notice, setNotice] = useState(null);
+  const [confirm, setConfirm] = useState(null); // { action, count, sendAt }
+  const [toDelete, setToDelete] = useState(null);
+  const [deleteError, setDeleteError] = useState('');
+
+  const composeRef = useRef(null);
+  const loadIdRef = useRef(0);
+
+  // Throws nothing: returns the page, or null after showing the error.
+  const load = useCallback(async () => {
+    const loadId = ++loadIdRef.current;
+    setLoading(true);
+    try {
+      // One extra row says whether there are more to show.
+      const data = await fetchAnnouncements(schoolId, Math.min(limit + 1, LIST_MAX));
+      if (loadIdRef.current === loadId) { setPage(data); setLoadError(''); }
+      return data;
+    } catch (err) {
+      if (loadIdRef.current === loadId) setLoadError(`${errorText(err)} The messages could not be loaded.`);
+      return null;
+    } finally {
+      if (loadIdRef.current === loadId) setLoading(false);
+    }
+  }, [schoolId, limit]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const change = (patch) => { setMsg((m) => ({ ...m, ...patch })); setNotice(null); };
+  const startNew = () => { setMsg(blankMessage()); setNotice(null); };
+
+  const title = msg.title.trim();
+  const body = msg.body.trim();
+  const tooLong = textLength(title) > TITLE_MAX || textLength(body) > BODY_MAX;
+  const ready = !!title && !!body && !tooLong;
+  const count = page?.audience?.[msg.audience];
+  const dirty = !!(title || body);
+
+  const save = async (action, sendAt = null) => {
+    setBusy(action);
+    setNotice(null);
+    try {
+      const saved = await saveAnnouncement({ schoolId, key: msg.key, title, body, audience: msg.audience, action, sendAt });
+      // An earlier try, or its scheduled time, may already have sent this message as it was before.
+      const same = saved.title === title && saved.body === body && saved.audience === msg.audience;
+      if (saved.status === 'sent' && (action !== 'send' || !same)) {
+        setMsg((m) => ({ ...m, key: crypto.randomUUID(), editing: null }));
+        setNotice({ ok: false, text: `This message was already sent at ${formatIndia(saved.sent_at)}, before your last changes. Your changes were not sent. Sending now will send a second message.` });
+      } else {
+        setMsg(blankMessage());
+        setNotice({
+          ok: true,
+          text: action === 'draft' ? 'Draft saved.'
+            : action === 'schedule' ? `Scheduled for ${formatIndia(saved.send_at)}.`
+              : `Sent to ${people(saved.reach ?? 0)}.`,
+        });
+      }
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err.replyLost
+          ? `${errorText(err)} Your message is still here. Check your internet and try again. Trying again will not send it twice.`
+          : `${errorText(err)} Your message is still here.`,
+      });
+    } finally {
+      setConfirm(null);
+      setBusy('');
+      load();
+    }
   };
+
+  const askToSend = async () => {
+    let sendAt = null;
+    if (msg.later) {
+      if (!msg.date || !msg.time) { setNotice({ ok: false, text: 'Choose a date and a time.' }); return; }
+      const at = fromIndiaInputs(msg.date, msg.time);
+      if (!(at.getTime() > Date.now())) { setNotice({ ok: false, text: 'Choose a time in the future.' }); return; }
+      if (at.getTime() > Date.now() + YEAR_MS) { setNotice({ ok: false, text: 'Choose a date within one year.' }); return; }
+      sendAt = at.toISOString();
+    }
+    setBusy('check');
+    setNotice(null);
+    // Sending can't be undone, so the number shown must be today's, not the one from when the page opened.
+    const fresh = await load();
+    setBusy('');
+    if (!fresh) { setNotice({ ok: false, text: 'Could not check how many people will get this. Nothing was sent. Try again.' }); return; }
+    const now = fresh.audience[msg.audience];
+    if (now === 0) return; // the "nobody to send to" line is already on screen
+    setConfirm({ action: msg.later ? 'schedule' : 'send', count: now, sendAt });
+  };
+
+  const edit = (item) => {
+    // eslint-disable-next-line no-alert
+    if (dirty && item.client_key !== msg.key && !window.confirm('Replace the message you are writing now?')) return;
+    const scheduled = item.status === 'scheduled';
+    setMsg({
+      key: item.client_key, title: item.title, body: item.body, audience: item.audience, later: scheduled,
+      ...(scheduled ? toIndiaInputs(item.send_at) : { date: '', time: '' }), editing: item.status,
+    });
+    setNotice(null);
+    composeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const remove = async () => {
+    setBusy('delete');
+    setDeleteError('');
+    try {
+      await deleteAnnouncement(toDelete.id);
+      if (toDelete.client_key === msg.key) startNew();
+      setToDelete(null);
+    } catch (err) {
+      setDeleteError(`${errorText(err)}${err.replyLost ? ' Check your internet and try again.' : ''}`);
+    } finally {
+      setBusy('');
+      load();
+    }
+  };
+
+  const items = (page?.items ?? []).slice(0, limit);
+  const hasMore = (page?.items?.length ?? 0) > limit;
+  const sendOff = !!busy || !ready || !count;
+  const counter = (length, max) => (
+    <span className={`text-[9px] ${length > max ? 'text-red-600 font-bold' : 'text-gray-500'}`}>{length} / {max}</span>
+  );
+
+  return (
+    <>
+      {loadError && <div className="mb-5"><ErrorCard message={loadError} />
+        <button onClick={load} disabled={loading} className="mt-2 text-[11.5px] font-bold text-[#1a5276] disabled:opacity-40">Try again</button>
+      </div>}
+      {!page && loading && <div className="mb-5"><LoadingCard /></div>}
+
+      {page && (
+        <div className="grid grid-cols-2 gap-3 mb-6">
+          <StatTile label="Sent" value={page.sent_30d} note="Messages in the last 30 days" Icon={Send} color="#1a5276" tint="#e8f4fc" />
+          <StatTile label="Scheduled" value={page.scheduled} note="Waiting to go out" Icon={Clock4} color="#b9770e" tint="#fef5e7" />
+          <StatTile label="People reached" value={page.reach_30d.toLocaleString('en-IN')} note="Total over all messages, last 30 days" Icon={Users} color="#2980b9" tint="#e8f4fc" />
+          <StatTile
+            label="Read rate"
+            value={page.reach_30d > 0 ? `${Math.floor((100 * page.read_30d) / page.reach_30d)}%` : '—'}
+            note={page.reach_30d > 0 ? `${page.read_30d.toLocaleString('en-IN')} of ${page.reach_30d.toLocaleString('en-IN')} read, last 30 days` : 'Nothing sent in the last 30 days'}
+            Icon={Mail} color="#1a5276" tint="#e8f4fc"
+          />
+        </div>
+      )}
+
+      {/* Compose */}
+      <div ref={composeRef} className="bg-white rounded-[16px] shadow-sm border border-gray-100/50 overflow-hidden mb-6 scroll-mt-20">
+        <div className="px-4 py-4 flex items-start gap-3">
+          <div className="size-8 rounded-lg bg-[#e8f4fc] grid place-items-center shrink-0">
+            <Edit3 className="w-4 h-4 text-[#1a5276]" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-[13px] font-bold text-[#1a2b3c] leading-tight">
+              {msg.editing === 'draft' ? 'Edit draft' : msg.editing === 'scheduled' ? 'Edit scheduled message' : 'New message'}
+            </h3>
+            <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">
+              Messages appear in the InMind app, and as a phone pop-up for people who turned pop-ups on.
+            </p>
+          </div>
+          {msg.editing && (
+            <button onClick={startNew} disabled={!!busy} className="text-[11px] font-bold text-[#1a5276] shrink-0 disabled:opacity-40">
+              Stop editing
+            </button>
+          )}
+        </div>
+
+        <fieldset disabled={!!busy} className="px-4 pb-4 flex flex-col gap-4 min-w-0">
+          {msg.editing === 'scheduled' && (
+            <p className="text-[11px] text-[#8a6116] bg-[#fef5e7] border border-[#f8c471] rounded-lg px-3 py-2 leading-snug">
+              The old version still goes out at its set time until you save your changes. “Save draft” takes it off the schedule.
+            </p>
+          )}
+
+          <div>
+            <label htmlFor="an-title" className={LABEL}>Title</label>
+            <input id="an-title" type="text" value={msg.title} onChange={(e) => change({ title: e.target.value })} className={INPUT} />
+            <div className="text-right mt-1">{counter(textLength(title), TITLE_MAX)}</div>
+          </div>
+
+          <div>
+            <label htmlFor="an-body" className={LABEL}>Message</label>
+            <textarea
+              id="an-body" rows="6" value={msg.body} onChange={(e) => change({ body: e.target.value })}
+              className={`${INPUT} leading-relaxed resize-none`}
+            />
+            <div className="text-right mt-1">{counter(textLength(body), BODY_MAX)}</div>
+          </div>
+
+          <div>
+            <p id="an-audience" className={LABEL}>Who gets it</p>
+            <div role="radiogroup" aria-labelledby="an-audience" className="grid grid-cols-2 gap-2">
+              {AUDIENCES.map((a) => {
+                const on = msg.audience === a.value;
+                const n = page?.audience?.[a.value];
+                return (
+                  <button
+                    key={a.value} type="button" role="radio" aria-checked={on} onClick={() => change({ audience: a.value })}
+                    className={`py-2 px-3 rounded-lg text-left transition-colors border ${on ? 'bg-[#0e3a56] border-[#0e3a56] text-white' : 'bg-white border-gray-200 text-gray-700'}`}
+                  >
+                    <span className="block text-[12px] font-bold">{a.label}</span>
+                    <span className={`block text-[10px] ${on ? 'text-white/80' : 'text-gray-500'}`}>{n === undefined ? '—' : people(n)}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[10px] text-gray-500 mt-1.5">Only parents whose link to a student is verified are counted.</p>
+            {count === 0 && (
+              <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#8a6116] mt-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> There is nobody in this group to send to yet. You can still save a draft.
+              </p>
+            )}
+          </div>
+
+          <div className="bg-gray-50/50 rounded-xl border border-gray-100 p-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <Clock4 className="w-3.5 h-3.5 text-[#1a5276]" />
+                <span id="an-later" className="text-[11px] font-bold text-[#1a2b3c]">Schedule for later</span>
+              </div>
+              <button
+                type="button" role="switch" aria-checked={msg.later} aria-labelledby="an-later"
+                onClick={() => change({ later: !msg.later })}
+                className={`w-9 h-5 rounded-full relative transition-colors ${msg.later ? 'bg-[#1a5276]' : 'bg-gray-300'}`}
+              >
+                <span className={`block size-4 bg-white rounded-full absolute top-[2px] transition-all shadow-sm ${msg.later ? 'left-[18px]' : 'left-[2px]'}`} />
+              </button>
+            </div>
+            {msg.later && (
+              <>
+                <div className="grid grid-cols-2 gap-3 mt-3">
+                  <div>
+                    <label htmlFor="an-date" className={LABEL}>Date</label>
+                    <input id="an-date" type="date" min={toIndiaInputs().date} value={msg.date} onChange={(e) => change({ date: e.target.value })} className={INPUT} />
+                  </div>
+                  <div>
+                    <label htmlFor="an-time" className={LABEL}>Time</label>
+                    <input id="an-time" type="time" value={msg.time} onChange={(e) => change({ time: e.target.value })} className={INPUT} />
+                  </div>
+                </div>
+                <p className="text-[10px] text-gray-500 mt-1.5">India time.</p>
+              </>
+            )}
+          </div>
+
+          <Notice notice={notice} />
+
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button" onClick={() => save('draft')} disabled={!!busy || !ready}
+              className="flex items-center gap-1.5 px-4 py-2 bg-white border border-gray-200 rounded-lg text-[11px] font-bold text-gray-700 shadow-sm hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Save className="w-3.5 h-3.5" /> {busy === 'draft' ? 'Saving…' : 'Save draft'}
+            </button>
+            <button
+              type="button" onClick={askToSend} disabled={sendOff}
+              className="flex items-center gap-1.5 px-4 py-2 bg-[#1a5276] hover:bg-[#154360] text-white rounded-lg text-[11px] font-bold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {msg.later ? <Clock4 className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5" />}
+              {busy === 'check' ? 'Checking…' : msg.later ? 'Schedule' : 'Send now'}
+            </button>
+          </div>
+        </fieldset>
+      </div>
+
+      {/* History */}
+      {page && (
+        <div>
+          <div className="mb-4">
+            <h3 className="text-[14px] font-bold text-[#1a2b3c] leading-tight">Messages</h3>
+            <p className="text-[10px] text-gray-500 mt-0.5">Sent, scheduled and drafts. Times are India time.</p>
+          </div>
+          {items.length === 0 ? (
+            <EmptyCard title="No messages yet" body="Messages you send, schedule or save will be listed here." />
+          ) : (
+            <div className="flex flex-col gap-3">
+              {items.map((item) => (
+                <HistoryItem
+                  key={item.id} item={item} busy={!!busy}
+                  onEdit={() => edit(item)} onDelete={() => { setDeleteError(''); setToDelete(item); }}
+                />
+              ))}
+            </div>
+          )}
+          {hasMore && (
+            <button
+              onClick={() => setLimit((n) => Math.min(n + PAGE, LIST_MAX))} disabled={loading}
+              className="w-full mt-3 rounded-xl border border-gray-200 bg-white py-2.5 text-[12px] font-bold text-[#1a5276] disabled:opacity-40"
+            >
+              {loading ? 'Loading…' : 'Show more'}
+            </button>
+          )}
+          {items.length >= LIST_MAX && <p className="text-[10px] text-gray-500 mt-3">Showing the latest {LIST_MAX} messages.</p>}
+        </div>
+      )}
+
+      {confirm && (
+        <ConfirmDialog
+          title={confirm.action === 'send' ? 'Send this message now?' : 'Schedule this message?'}
+          confirmLabel={confirm.action === 'send' ? `Send to ${people(confirm.count)}` : 'Schedule'}
+          busyLabel={confirm.action === 'send' ? 'Sending…' : 'Saving…'}
+          busy={!!busy} onClose={() => setConfirm(null)} onConfirm={() => save(confirm.action, confirm.sendAt)}
+        >
+          <p className="font-bold text-gray-900 break-words mb-1.5">“{title}”</p>
+          <p>
+            To: <b>{audienceLabel(msg.audience)}{msg.audience === 'all' ? ' (parents, students and staff)' : ''}</b>
+            {schoolName ? ` at ${schoolName}` : ''}, <b>{people(confirm.count)}</b>{confirm.action === 'schedule' ? ' today' : ''}.
+          </p>
+          {confirm.action === 'send'
+            ? <p>A sent message can’t be changed or taken back.</p>
+            : <p>It goes out on <b>{formatIndia(confirm.sendAt)}</b> (India time), to everyone in the group at that time. You can change or delete it before then.</p>}
+        </ConfirmDialog>
+      )}
+
+      {toDelete && (
+        <ConfirmDialog
+          title={toDelete.status === 'scheduled' ? 'Delete this scheduled message?' : 'Delete this draft?'}
+          confirmLabel="Delete" busyLabel="Deleting…" danger error={deleteError}
+          busy={!!busy} onClose={() => setToDelete(null)} onConfirm={remove}
+        >
+          <p className="font-bold text-gray-900 break-words mb-1.5">“{toDelete.title}”</p>
+          <p>{toDelete.status === 'scheduled' ? 'It will not be sent.' : 'It can’t be brought back.'}</p>
+        </ConfirmDialog>
+      )}
+    </>
+  );
+}
+
+export function NotificationsCenter() {
+  const navigate = useNavigate();
+  const { activeSchoolId, activeSchool } = useAuth();
 
   return (
     <div className="min-h-[100dvh] bg-[#f0f4f8] max-w-[440px] mx-auto relative pb-20">
-      <Header title="Notifications Center" subtitle={dateStr} onMenuClick={onMenuClick} />
-      
+      <Header title="Notifications" subtitle={indiaDateLine()} />
       <div className="px-4 pt-4">
-        {/* Breadcrumb */}
-        <div className="flex items-center gap-1.5 mb-3">
-          <span className="text-[10px] text-gray-400">Operations</span>
-          <span className="text-[10px] text-gray-300">›</span>
-          <span className="text-[10px] font-bold text-[#1a5276]">Notifications</span>
+        <Breadcrumb items={[{ label: 'Operations', onClick: () => navigate('/dashboard') }, { label: 'Notifications' }]} />
+        <div className="flex items-center gap-2 mb-1">
+          <Bell className="w-5 h-5 text-[#1a5276]" />
+          <h2 className="text-[20px] font-bold text-[#1a2b3c] leading-tight">Notifications</h2>
         </div>
-
-        {/* Title */}
-        <div className="mb-5">
-          <h2 className="text-[20px] font-bold text-[#1a2b3c] leading-tight mb-1">Notifications Center</h2>
-          <p className="text-[11px] text-gray-500 leading-relaxed">
-            Compose, schedule, and track school-wide announcements.
-          </p>
-        </div>
-
-        {/* Dynamic Stats Cards Grid */}
-        <div className="grid grid-cols-2 gap-3 mb-6">
-          {/* SENT Card */}
-          <div className="bg-white rounded-[16px] p-4 shadow-sm border border-gray-100/50 relative overflow-hidden flex flex-col justify-between min-h-[110px]">
-            <div className="absolute -right-4 -top-4 w-24 h-24 bg-[#e8f4fc] rounded-full blur-[2px]" />
-            <div className="relative z-10 flex justify-between items-start mb-2">
-              <div>
-                <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-1">Sent</p>
-                <h3 className="text-[28px] font-bold text-[#1a5276] leading-none">42</h3>
-              </div>
-              <div className="flex flex-col items-center gap-1.5">
-                <div className="size-8 rounded-xl bg-[#1a5276] grid place-items-center shadow-sm">
-                  <Send className="w-4 h-4 text-white" />
-                </div>
-                <span className="text-[9px] font-bold text-[#27ae60] bg-[#eafaf1] px-1.5 py-0.5 rounded">↑ 12%</span>
-              </div>
-            </div>
-            <div className="relative z-10">
-              <p className="text-[9px] text-gray-400 mb-2">Last 30 days</p>
-              <div className="h-1 bg-gray-100 rounded-full w-full overflow-hidden">
-                <div className="h-full bg-[#1a5276] rounded-full w-[80%]" />
-              </div>
-            </div>
-          </div>
-
-          {/* SCHEDULED Card */}
-          <div className="bg-white rounded-[16px] p-4 shadow-sm border border-orange-100/50 relative overflow-hidden flex flex-col justify-between min-h-[110px]">
-            <div className="absolute -right-4 -top-4 w-24 h-24 bg-[#fef5e7] rounded-full blur-[2px]" />
-            <div className="relative z-10 flex justify-between items-start mb-2">
-              <div>
-                <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-1">Scheduled</p>
-                <h3 className="text-[28px] font-bold text-[#f39c12] leading-none">1</h3>
-              </div>
-              <div className="flex flex-col items-center gap-1.5">
-                <div className="size-8 rounded-xl bg-[#f39c12] grid place-items-center shadow-sm">
-                  <Clock4 className="w-4 h-4 text-white" />
-                </div>
-                <span className="text-[9px] font-bold text-[#f39c12] bg-[#fef5e7] px-1.5 py-0.5 rounded flex items-center gap-1">
-                  <span className="size-1.5 rounded-full bg-[#f39c12]" /> 1 queued
-                </span>
-              </div>
-            </div>
-            <div className="relative z-10">
-              <p className="text-[9px] text-gray-400 mb-2">Pending send</p>
-              <div className="h-1 bg-gray-100 rounded-full w-full overflow-hidden">
-                <div className="h-full bg-[#f39c12] rounded-full w-[10%]" />
-              </div>
-            </div>
-          </div>
-
-          {/* AVG REACH Card */}
-          <div className="bg-white rounded-[16px] p-4 shadow-sm border border-gray-100/50 relative overflow-hidden flex flex-col justify-between min-h-[110px]">
-            <div className="absolute -right-4 -top-4 w-24 h-24 bg-[#e8f4fc] rounded-full blur-[2px]" />
-            <div className="relative z-10 flex justify-between items-start mb-2">
-              <div>
-                <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-1">Avg Reach</p>
-                <h3 className="text-[28px] font-bold text-[#1a5276] leading-none">1.2<span className="text-[14px]">k</span></h3>
-              </div>
-              <div className="flex flex-col items-center gap-1.5">
-                <div className="size-8 rounded-xl bg-[#2980b9] grid place-items-center shadow-sm">
-                  <Users className="w-4 h-4 text-white" />
-                </div>
-                <span className="text-[9px] font-bold text-[#27ae60] bg-[#eafaf1] px-1.5 py-0.5 rounded">↑ 4.8%</span>
-              </div>
-            </div>
-            <div className="relative z-10">
-              <p className="text-[9px] text-gray-400 mb-2">Per notification</p>
-              <div className="h-1 bg-gray-100 rounded-full w-full overflow-hidden">
-                <div className="h-full bg-[#2980b9] rounded-full w-[85%]" />
-              </div>
-            </div>
-          </div>
-
-          {/* AVG READ Card */}
-          <div className="bg-white rounded-[16px] p-4 shadow-sm border border-gray-100/50 relative overflow-hidden flex flex-col justify-between min-h-[110px]">
-            <div className="absolute -right-4 -top-4 w-24 h-24 bg-[#e8f4fc] rounded-full blur-[2px]" />
-            <div className="relative z-10 flex justify-between items-start mb-2">
-              <div>
-                <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-1">Avg Read</p>
-                <h3 className="text-[28px] font-bold text-[#1a5276] leading-none">71<span className="text-[14px]">%</span></h3>
-              </div>
-              <div className="flex flex-col items-center gap-1.5">
-                <div className="size-8 rounded-xl bg-[#1a5276] grid place-items-center shadow-sm">
-                  <Mail className="w-4 h-4 text-white" />
-                </div>
-                <span className="text-[9px] font-bold text-[#27ae60] bg-[#eafaf1] px-1.5 py-0.5 rounded">↑ 2.3%</span>
-              </div>
-            </div>
-            <div className="relative z-10">
-              <p className="text-[9px] text-gray-400 mb-2">Read rate</p>
-              <div className="h-1 bg-gray-100 rounded-full w-full overflow-hidden">
-                <div className="h-full bg-[#1a5276] rounded-full w-[71%]" />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Compose Notification Section */}
-        <div className="bg-white rounded-[16px] shadow-sm border border-gray-100/50 overflow-hidden mb-6">
-          <div className="px-4 py-4 flex items-start gap-3">
-            <div className="size-8 rounded-lg bg-[#e8f4fc] grid place-items-center shrink-0">
-              <Edit3 className="w-4 h-4 text-[#1a5276]" />
-            </div>
-            <div>
-              <h3 className="text-[13px] font-bold text-[#1a2b3c] leading-tight">Compose Notification</h3>
-              <p className="text-[10px] text-gray-500 mt-0.5">Create a new announcement</p>
-            </div>
-          </div>
-
-          <div className="px-4 pb-4 flex flex-col gap-4">
-            {/* Title Input */}
-            <div>
-              <label className="block text-[9px] font-bold text-[#1a2b3c] uppercase tracking-wider mb-1.5">Title</label>
-              <input 
-                type="text" 
-                defaultValue="Term 1 Parent-Teacher Meeting"
-                className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-[12px] font-medium text-gray-900 focus:outline-none focus:border-[#1a5276]"
-              />
-            </div>
-
-            {/* Audience Dropdown */}
-            <div>
-              <label className="block text-[9px] font-bold text-[#1a2b3c] uppercase tracking-wider mb-1.5">Audience</label>
-              <select className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-[12px] font-medium text-gray-900 focus:outline-none focus:border-[#1a5276] appearance-none bg-[url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20width%3D%2220%22%20height%3D%2220%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20d%3D%22M5%207.5L10%2012.5L15%207.5%22%20stroke%3D%22%236b7280%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20fill%3D%22none%22%2F%3E%3C%2Fsvg%3E')] bg-no-repeat bg-[position:right_12px_center]">
-                <option>All School (Parents, Students, Staff)</option>
-                <option>All Parents</option>
-                <option>All Students</option>
-                <option>All Staff</option>
-              </select>
-            </div>
-
-            {/* Delivery Channels */}
-            <div>
-              <label className="block text-[9px] font-bold text-[#1a2b3c] uppercase tracking-wider mb-1.5">Delivery Channels</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button 
-                  onClick={() => toggleChannel('email')}
-                  className={`py-2 rounded-lg text-[11px] font-bold flex justify-center items-center gap-1.5 transition-colors border ${
-                    channels.email ? 'bg-[#0e3a56] border-[#0e3a56] text-white' : 'bg-white border-gray-200 text-gray-700'
-                  }`}
-                >
-                  <Mail className="w-3.5 h-3.5" /> Email
-                </button>
-                <button 
-                  onClick={() => toggleChannel('sms')}
-                  className={`py-2 rounded-lg text-[11px] font-bold flex justify-center items-center gap-1.5 transition-colors border ${
-                    channels.sms ? 'bg-[#0e3a56] border-[#0e3a56] text-white' : 'bg-white border-gray-200 text-gray-700'
-                  }`}
-                >
-                  <MessageSquare className="w-3.5 h-3.5" /> SMS
-                </button>
-                <button 
-                  onClick={() => toggleChannel('push')}
-                  className={`py-2 rounded-lg text-[11px] font-bold flex justify-center items-center gap-1.5 transition-colors border ${
-                    channels.push ? 'bg-[#0e3a56] border-[#0e3a56] text-white' : 'bg-white border-gray-200 text-gray-700'
-                  }`}
-                >
-                  <Smartphone className="w-3.5 h-3.5" /> Push
-                </button>
-                <button 
-                  onClick={() => toggleChannel('inApp')}
-                  className={`py-2 rounded-lg text-[11px] font-bold flex justify-center items-center gap-1.5 transition-colors border ${
-                    channels.inApp ? 'bg-[#0e3a56] border-[#0e3a56] text-white' : 'bg-white border-gray-200 text-gray-700'
-                  }`}
-                >
-                  <Bell className="w-3.5 h-3.5" /> In-App
-                </button>
-              </div>
-            </div>
-
-            {/* Message Box */}
-            <div>
-              <label className="block text-[9px] font-bold text-[#1a2b3c] uppercase tracking-wider mb-1.5">Message</label>
-              <textarea 
-                rows="6"
-                defaultValue="Dear Parents, we are pleased to invite you to the Term 1 Parent-Teacher Meeting on Saturday, 16 August 2026 from 9:00 AM to 12:30 PM. Please confirm your attendance."
-                className="w-full bg-white border border-gray-200 rounded-xl px-3 py-3 text-[12px] text-gray-800 focus:outline-none focus:border-[#1a5276] leading-relaxed resize-none"
-              />
-              <div className="flex items-center justify-between mt-1.5">
-                <span className="text-[9px] text-gray-400">Plain text - No HTML</span>
-                <span className="text-[9px] text-gray-400">218 / 500</span>
-              </div>
-            </div>
-
-            {/* Schedule Section */}
-            <div className="bg-gray-50/50 rounded-xl border border-gray-100 p-3 mt-2">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-1.5">
-                  <Clock4 className="w-3.5 h-3.5 text-[#1a5276]" />
-                  <span className="text-[11px] font-bold text-[#1a2b3c]">Schedule for later</span>
-                </div>
-                {/* Toggle */}
-                <button 
-                  onClick={() => setScheduleForLater(!scheduleForLater)}
-                  className={`w-9 h-5 rounded-full relative transition-colors ${scheduleForLater ? 'bg-[#1a5276]' : 'bg-gray-300'}`}
-                >
-                  <div className={`size-4 bg-white rounded-full absolute top-[2px] transition-all shadow-sm ${scheduleForLater ? 'left-[18px]' : 'left-[2px]'}`} />
-                </button>
-              </div>
-
-              {scheduleForLater && (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[8px] font-bold text-gray-500 uppercase tracking-wider mb-1">Date</label>
-                    <div className="relative">
-                      <input 
-                        type="text" 
-                        defaultValue="08/15/2026"
-                        className="w-full bg-white border border-gray-200 rounded-lg pl-3 pr-8 py-2 text-[11px] font-medium text-gray-900 focus:outline-none focus:border-[#1a5276]"
-                      />
-                      <Calendar className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-[9px]" />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-[8px] font-bold text-gray-500 uppercase tracking-wider mb-1">Time</label>
-                    <div className="relative">
-                      <input 
-                        type="text" 
-                        defaultValue="09:00 AM"
-                        className="w-full bg-white border border-gray-200 rounded-lg pl-3 pr-8 py-2 text-[11px] font-medium text-gray-900 focus:outline-none focus:border-[#1a5276]"
-                      />
-                      <Clock4 className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-[9px]" />
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Action Buttons */}
-            <div className="flex items-center justify-end gap-2 mt-2">
-              <button className="flex items-center gap-1.5 px-4 py-2 bg-white border border-gray-200 rounded-lg text-[11px] font-bold text-gray-700 hover:bg-gray-50 transition-colors shadow-sm">
-                <Save className="w-3.5 h-3.5" /> Save Draft
-              </button>
-              <button className="flex items-center gap-1.5 px-4 py-2 bg-[#0e3a56] hover:bg-[#1a5276] text-white rounded-lg text-[11px] font-bold transition-colors shadow-sm">
-                <Send className="w-3.5 h-3.5" /> Send Now
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Notification History */}
-        <div>
-          <div className="mb-4">
-            <h3 className="text-[14px] font-bold text-[#1a2b3c] leading-tight">Notification History</h3>
-            <p className="text-[10px] text-gray-500 mt-0.5">Recent sent and scheduled</p>
-          </div>
-
-          <div className="flex flex-col gap-3">
-            {MOCK_HISTORY.map((item, idx) => (
-              <div 
-                key={item.id} 
-                className={`bg-white rounded-[16px] shadow-sm border border-gray-100/50 p-4 relative overflow-hidden ${
-                  item.isAlert ? 'border-l-4 border-l-[#d35400]' : item.isScheduled ? 'border-l-4 border-l-[#f39c12]' : ''
-                }`}
-              >
-                <div className="flex items-start justify-between mb-4">
-                  <div className="flex items-center gap-3">
-                    <div className={`size-10 rounded-xl grid place-items-center ${item.iconBg}`}>
-                      <item.icon className={`w-5 h-5 ${item.iconColor}`} />
-                    </div>
-                    <div>
-                      <h4 className="text-[13px] font-bold text-[#1a2b3c] leading-tight flex items-center gap-2">
-                        {item.title}
-                      </h4>
-                      <p className="text-[10px] text-gray-500 mt-0.5">{item.audience}</p>
-                    </div>
-                  </div>
-                  
-                  {item.isScheduled ? (
-                    <span className="text-[9px] font-bold text-[#f39c12] bg-[#fef5e7] px-2 py-1 rounded-full flex items-center gap-1">
-                      <Clock4 className="w-3 h-3" /> Scheduled
-                    </span>
-                  ) : (
-                    <span className="text-[9px] font-bold text-[#27ae60] bg-[#eafaf1] px-2 py-1 rounded-full flex items-center gap-1">
-                      <div className="size-1.5 rounded-full bg-[#27ae60]" /> Sent
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 mb-4">
-                  <div className="bg-gray-50/50 rounded-lg p-2.5">
-                    <p className="text-[8px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                      {item.isScheduled ? 'Scheduled' : 'Sent'}
-                    </p>
-                    <p className="text-[11px] font-bold text-gray-900">{item.date}</p>
-                  </div>
-                  <div className="bg-gray-50/50 rounded-lg p-2.5">
-                    <p className="text-[8px] font-bold text-gray-400 uppercase tracking-wider mb-1">Reach</p>
-                    <p className="text-[11px] font-bold text-[#1a5276]">{item.reach}</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <p className="text-[9px] text-gray-400">Channels:</p>
-                  <div className="flex items-center gap-1.5">
-                    {item.channels.map(ch => (
-                      <div key={ch} title={ch}>
-                        {ch === 'Email' && <Mail className="w-3 h-3 text-[#1a5276]" />}
-                        {ch === 'SMS' && <MessageSquare className="w-3 h-3 text-[#1a5276]" />}
-                        {ch === 'In-App' && <Bell className="w-3 h-3 text-[#1a5276]" />}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="py-4 flex items-center justify-between">
-            <p className="text-[10px] text-gray-500 font-medium">Showing 5 of 5</p>
-            <div className="flex items-center gap-1">
-              <button className="size-6 rounded border border-gray-200 grid place-items-center text-gray-400 hover:bg-gray-100 transition-colors">
-                <ChevronLeft className="w-3 h-3" />
-              </button>
-              <button className="size-6 rounded bg-[#0e3a56] text-white text-[10px] font-bold grid place-items-center">
-                1
-              </button>
-              <button className="size-6 rounded bg-white text-gray-600 border border-gray-200 text-[10px] font-bold grid place-items-center hover:bg-gray-50 transition-colors">
-                2
-              </button>
-              <button className="size-6 rounded border border-gray-200 grid place-items-center text-gray-600 hover:bg-gray-100 transition-colors">
-                <ChevronRight className="w-3 h-3" />
-              </button>
-            </div>
-          </div>
-        </div>
-
+        <p className="text-[11px] text-gray-500 leading-relaxed mb-5">
+          Write a message to your school, send it now or schedule it, and see who read it.
+        </p>
+        {activeSchoolId
+          // A new key for each school: a half-written message must not follow a superadmin to another school.
+          ? <SchoolNotifications key={activeSchoolId} schoolId={activeSchoolId} schoolName={activeSchool?.name} />
+          : <EmptyCard title="No school selected" body="Choose a school from the menu first." />}
       </div>
     </div>
   );

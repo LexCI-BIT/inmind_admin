@@ -1,42 +1,179 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Header } from '../components/Header';
-import { ChevronLeft, Calendar, Star, Activity, UserCircle, MessageSquare } from 'lucide-react';
+import { EditStudentModal } from '../components/modals/EditStudentModal';
+import { AddParentModal } from '../components/modals/AddParentModal';
+import { MoveSectionModal } from '../components/modals/MoveSectionModal';
+import {
+  LoadingCard, ErrorCard, EmptyCard, formatDate,
+  StatusPill, CredentialPill, LoginId,
+} from '../components/ui';
+import { useAuth } from '../lib/AuthContext';
+import { useRoster } from '../lib/useRoster';
+import { credentialState, formatDay, registerPct } from '../lib/queries';
+import { fetchStudentDetail, programmeDayFor, RELATIONSHIPS } from '../lib/studentAdmin';
+import {
+  ChevronLeft, KeyRound, Users, Lock, Pencil, ArrowLeftRight,
+  Activity, CalendarCheck, History, GraduationCap,
+} from 'lucide-react';
 
-const today = new Date();
-const dateStr = today.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const dateStr = new Date().toLocaleDateString('en-GB', {
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata',
+});
 
-// Mock data (in a real app this would be fetched based on studentId)
-const STUDENT_DATA = {
-  1: { id: 1, name: 'Aarav Sharma', roll: '01', status: 'Active', attendance: 95, score: 85, avatar: 'Aarav', bio: "Consistent performer. Shows great interest in MindLab challenges.", riskReason: null },
-  7: { id: 7, name: 'Reyansh Kumar', roll: '07', status: 'At Risk', attendance: 78, score: 65, avatar: 'Reyansh', bio: "Recent drop in attendance. Needs follow-up regarding missed WordJam sessions.", riskReason: "Low attendance (<80%)" },
-};
+function Row({ label, value, mono = false }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 py-2.5 border-b border-gray-100 last:border-0">
+      <span className="text-[11px] text-gray-500 shrink-0">{label}</span>
+      <span className={`text-right break-all ${mono ? 'font-mono text-[11px] font-semibold text-gray-700' : 'text-[11.5px] font-bold text-gray-800'}`}>
+        {value || '—'}
+      </span>
+    </div>
+  );
+}
 
-export function StudentProfile({ onMenuClick }) {
-  const { gradeId, sectionId, studentId } = useParams();
-  const navigate = useNavigate();
-  
-  const student = STUDENT_DATA[studentId] || { 
-    id: studentId, 
-    name: 'Student Name', 
-    roll: '00', 
-    status: 'Active', 
-    attendance: 90, 
-    score: 80, 
-    avatar: 'Student', 
-    bio: "Standard profile.", 
-    riskReason: null 
-  };
+function Card({ title, Icon, action, children }) {
+  return (
+    <div className="bg-white rounded-[16px] p-5 shadow-sm border border-gray-100/50 mb-4">
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="flex items-center gap-2">
+          <Icon className="w-4 h-4 text-[#1a5276]" />
+          <h3 className="text-[14px] font-bold text-gray-900">{title}</h3>
+        </div>
+        {action}
+      </div>
+      {children}
+    </div>
+  );
+}
 
-  const isAtRisk = student.status === 'At Risk';
+/** App use colour. Never used for attendance. */
+function appUseTone(pct) {
+  if (pct === null || pct === undefined) return 'text-gray-400';
+  if (pct >= 80) return 'text-[#1e8449]';
+  if (pct >= 40) return 'text-[#b9770e]';
+  return 'text-[#b03a2e]';
+}
+
+const monthName = (ym) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateString('en-GB', {
+  month: 'long', year: 'numeric', timeZone: 'UTC',
+});
+
+/** The school register for one student: this year, then this month and last month. */
+function RegisterSummary({ register }) {
+  const { year, months } = register;
+  const pct = registerPct(year.days, year.absent);
 
   return (
-    <div className="min-h-[100dvh] bg-[#f0f4f8] max-w-[440px] mx-auto relative pb-20">
-      <Header title="Student Profile" subtitle={dateStr} onMenuClick={onMenuClick} />
-      
-      {/* Top Navigation */}
+    <>
+      <p className="text-[10px] text-gray-400 mb-1">
+        This school year{year.name ? ` (${year.name})` : ''}
+      </p>
+      {pct === null ? (
+        <p className="text-[14px] font-bold text-gray-500 mb-2">Not marked yet</p>
+      ) : (
+        <>
+          <div className="flex items-baseline gap-2 mb-1.5">
+            <span className="text-[28px] font-bold leading-none text-[#1a5276]">{pct}%</span>
+            <span className="text-[11px] text-gray-500">
+              present {year.days - year.absent} of {year.days} marked day{year.days === 1 ? '' : 's'}
+            </span>
+          </div>
+          <div className="h-[4px] bg-gray-100 rounded-full overflow-hidden mb-2">
+            <div className="h-full bg-[#1a5276] rounded-full" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="text-[10.5px] text-gray-500 mb-2">{year.absent} absent · {year.late} late</p>
+        </>
+      )}
+
+      {(months ?? []).map((m, i) => {
+        const monthPct = registerPct(m.days, m.absent_on.length);
+        return (
+          <div key={m.month} className="py-2.5 border-t border-gray-100">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-[11px] text-gray-500">
+                {i === 0 ? 'This month' : 'Last month'} · {monthName(m.month)}
+              </span>
+              <span className={`text-[11.5px] font-bold ${monthPct === null ? 'text-gray-400' : 'text-gray-800'}`}>
+                {monthPct === null ? 'Not marked yet' : `${monthPct}%`}
+              </span>
+            </div>
+            {monthPct !== null && (
+              <p className="text-[10.5px] text-gray-500 leading-relaxed mt-1">
+                {m.days} day{m.days === 1 ? '' : 's'} marked · {m.late} late ·{' '}
+                {m.absent_on.length === 0
+                  ? 'no absences'
+                  : `absent on ${m.absent_on.map(formatDay).join(', ')}`}
+              </p>
+            )}
+          </div>
+        );
+      })}
+
+      <p className="text-[9.5px] text-gray-400 leading-relaxed mt-1">
+        From the register teachers mark. Late counts as present. Days that were not marked do not count.
+      </p>
+    </>
+  );
+}
+
+export function StudentProfile() {
+  const { gradeId, sectionId, studentId } = useParams();
+  const navigate = useNavigate();
+  const { activeSchoolId, activeSchool } = useAuth();
+  const roster = useRoster();
+
+  const [student, setStudent] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [editOpen, setEditOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
+  // A copy of the student the parent is being added to, so that the reload
+  // behind the one-time slip can't change or remove it.
+  const [parentFor, setParentFor] = useState(null);
+  // Who got a parent here, so "Add parent" isn't offered again if that reload fails.
+  const [parentAddedTo, setParentAddedTo] = useState(null);
+
+  // Header search can jump from one student to another on this same screen, so
+  // a slow answer for the first must not replace the second.
+  const loadIdRef = useRef(0);
+
+  const load = useCallback(() => {
+    const loadId = ++loadIdRef.current;
+    const ifLatest = (fn) => (v) => { if (loadIdRef.current === loadId) fn(v); };
+    if (!activeSchoolId) { setLoading(false); return; }
+    setLoading(true);
+    fetchStudentDetail({ schoolId: activeSchoolId, studentId })
+      .then(ifLatest((s) => { setStudent(s); setError(''); }))
+      .catch(ifLatest((e) => setError(e?.message || 'Could not load this student.')))
+      .finally(ifLatest(() => setLoading(false)));
+  }, [activeSchoolId, studentId]);
+
+  useEffect(load, [load]);
+
+  const sections = roster.data?.sections ?? [];
+  const currentSection = sections.find(
+    (s) => String(s.class_name) === String(student?.class_name)
+      && String(s.section) === String(student?.section)
+  ) ?? null;
+  const day = programmeDayFor(currentSection?.cohort);
+
+  const credential = student ? credentialState(student.credential) : null;
+  const usePct = student?.appUse?.attendance_pct ?? null;
+
+  const backTo = `/classes/${encodeURIComponent(gradeId)}/${encodeURIComponent(sectionId)}`;
+
+  const afterChange = () => { load(); roster.reload(); };
+  const closeAddParent = useCallback(() => setParentFor(null), []);
+  const parentAdded = !!student && parentAddedTo === student.user_id;
+
+  return (
+    <div className="min-h-[100dvh] bg-[#f0f4f8] max-w-[440px] mx-auto relative pb-10">
+      <Header title="Student Account" subtitle={dateStr} />
+
       <div className="px-4 pt-4 pb-2">
-        <button 
-          onClick={() => navigate(`/classes/${gradeId}/${sectionId}`)} 
+        <button
+          onClick={() => navigate(backTo)}
           className="flex items-center gap-1.5 text-[12px] font-bold text-[#2980b9] hover:text-[#1a5276] transition-colors bg-white px-3 py-1.5 rounded-lg w-fit shadow-sm border border-gray-100"
         >
           <ChevronLeft className="w-4 h-4" /> Back to Section {sectionId}
@@ -44,137 +181,245 @@ export function StudentProfile({ onMenuClick }) {
       </div>
 
       <div className="px-4 pt-3">
-        {/* Profile Card */}
-        <div className={`rounded-[16px] p-6 shadow-sm mb-4 relative overflow-hidden ${
-          isAtRisk 
-            ? 'bg-gradient-to-br from-[#e74c3c] to-[#c0392b]' 
-            : 'bg-gradient-to-br from-[#1a5276] to-[#2980b9]'
-        }`}>
-          {/* Decorative shapes */}
-          <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full blur-2xl -translate-y-1/2 translate-x-1/2" />
-          
-          <div className="flex flex-col items-center relative z-10 text-center">
-            <div className="size-[80px] rounded-full bg-white/20 p-1 mb-3">
-              <div className="w-full h-full rounded-full overflow-hidden bg-gray-100">
-                <img 
-                  src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${student.avatar}&backgroundColor=e8f4fc`} 
-                  alt={student.name} 
-                  className="w-full h-full object-cover" 
-                />
-              </div>
-            </div>
-            
-            <h2 className="text-[22px] font-bold text-white leading-tight mb-1">{student.name}</h2>
-            <div className="flex items-center gap-2 mb-4">
-              <span className="text-[12px] text-white/80 font-medium">Roll No: {student.roll}</span>
-              <span className="w-1 h-1 rounded-full bg-white/30" />
-              <span className="text-[12px] text-white/80 font-medium">Grade {gradeId}{sectionId}</span>
-            </div>
+        {loading && <LoadingCard />}
+        {!loading && error && <ErrorCard message={error} />}
 
-            <span className={`text-[10px] font-bold px-3 py-1.5 rounded-full border border-white/20 shadow-sm ${
-              isAtRisk ? 'bg-white text-[#c0392b]' : 'bg-white/20 text-white'
-            }`}>
-              {student.status}
-            </span>
-          </div>
-        </div>
-
-        {isAtRisk && student.riskReason && (
-          <div className="bg-red-50 border border-red-200 rounded-xl p-4 mb-4 flex gap-3">
-            <div className="size-8 rounded-full bg-red-100 grid place-items-center shrink-0">
-              <Activity className="w-4 h-4 text-red-500" />
-            </div>
-            <div>
-              <h4 className="text-[12px] font-bold text-red-800 mb-0.5">At Risk Flag</h4>
-              <p className="text-[11px] text-red-600 leading-relaxed">{student.riskReason}</p>
-            </div>
-          </div>
+        {!loading && !error && !student && (
+          <EmptyCard title="Student not found" body="This student is not on your school's roster." />
         )}
 
-        {/* Metrics Grid */}
-        <div className="grid grid-cols-2 gap-3 mb-6">
-          <div className="bg-white rounded-[16px] p-4 shadow-sm border border-gray-100/50">
-            <div className="flex justify-between items-start mb-3">
-              <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider">Attendance</p>
-              <div className="size-7 rounded-lg bg-[#f0f4f8] grid place-items-center">
-                <Calendar className="w-3.5 h-3.5 text-[#1a5276]" />
+        {!loading && !error && student && (
+          <>
+            {/* Identity */}
+            <div className="bg-gradient-to-br from-[#1a5276] to-[#2980b9] rounded-[16px] p-6 shadow-sm mb-4 relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full blur-2xl -translate-y-1/2 translate-x-1/2" />
+              <div className="flex flex-col items-center relative z-10 text-center">
+                <div className="size-[72px] rounded-full bg-white/20 grid place-items-center mb-3 text-[26px] font-bold text-white">
+                  {(student.full_name || student.login_id || '?').trim().charAt(0).toUpperCase()}
+                </div>
+                <h2 className="text-[20px] font-bold text-white leading-tight mb-1">
+                  {student.full_name || 'Name not set'}
+                </h2>
+                <div className="flex items-center gap-2 mb-4 flex-wrap justify-center">
+                  <span className="text-[12px] text-white/80 font-medium">Roll {student.roll_number || '—'}</span>
+                  <span className="w-1 h-1 rounded-full bg-white/30" />
+                  <span className="text-[12px] font-bold text-white">
+                    Grade {student.class_name ?? '—'} · Section {student.section ?? '—'}
+                  </span>
+                </div>
+                <StatusPill status={student.status} />
               </div>
             </div>
-            <div className="flex items-end gap-1 mb-1">
-              <h3 className={`text-[28px] font-bold leading-none ${student.attendance < 80 ? 'text-[#e74c3c]' : 'text-[#1a5276]'}`}>
-                {student.attendance}
-              </h3>
-              <span className="text-[14px] font-bold text-gray-400 mb-1">%</span>
-            </div>
-          </div>
 
-          <div className="bg-white rounded-[16px] p-4 shadow-sm border border-gray-100/50">
-            <div className="flex justify-between items-start mb-3">
-              <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider">Avg Score</p>
-              <div className="size-7 rounded-lg bg-[#f0f4f8] grid place-items-center">
-                <Star className="w-3.5 h-3.5 text-[#1a5276]" />
+            {/* Actions */}
+            <div className="flex gap-3 mb-4">
+              <button
+                onClick={() => setEditOpen(true)}
+                className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#1a5276] hover:bg-[#154360] py-2.5 text-[12.5px] font-bold text-white transition-colors shadow-sm"
+              >
+                <Pencil className="w-3.5 h-3.5" /> Edit details
+              </button>
+              <button
+                onClick={() => setMoveOpen(true)}
+                className="flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white py-2.5 text-[12.5px] font-bold text-[#1a5276] hover:bg-[#e8f4fc] transition-colors shadow-sm"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" /> Move section
+              </button>
+            </div>
+
+            {/* Current placement */}
+            <Card title="Current Placement" Icon={GraduationCap}>
+              <Row label="Grade" value={student.class_name} />
+              <Row label="Section" value={student.section} />
+              <Row
+                label="Programme start"
+                value={currentSection?.cohort
+                  ? formatDate(currentSection.cohort.programme_start_date)
+                  : 'No cohort — content cannot resolve'}
+              />
+              <Row
+                label="Programme day"
+                value={day === null ? '—' : day < 1 ? `Starts in ${1 - day} days` : `Day ${day}`}
+              />
+            </Card>
+
+            {/* Attendance — the school register teachers mark */}
+            <Card title="Attendance" Icon={CalendarCheck}>
+              {student.attendanceError ? (
+                <ErrorCard message={`Could not load attendance: ${student.attendanceError}`} />
+              ) : student.attendance ? (
+                <RegisterSummary register={student.attendance} />
+              ) : (
+                <p className="text-[11px] text-gray-400">Not marked yet</p>
+              )}
+            </Card>
+
+            {/* App use — days the app was opened, never attendance */}
+            <Card title="App use" Icon={Activity}>
+              {student.appUseError ? (
+                <ErrorCard message={`Could not load app use: ${student.appUseError}`} />
+              ) : student.appUse ? (
+                <>
+                  <div className="flex items-baseline gap-2 mb-1">
+                    <span className={`text-[28px] font-bold leading-none ${appUseTone(usePct)}`}>
+                      {usePct === null ? '—' : `${usePct}%`}
+                    </span>
+                    <span className="text-[11px] text-gray-400">
+                      opened on {student.appUse.days_present} of {student.appUse.school_days} weekdays
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-gray-400 mb-2">
+                    Last 30 days · {student.appUse.last_seen ? `last opened ${formatDay(student.appUse.last_seen)}` : 'not opened'}
+                  </p>
+                  <div className="h-[4px] bg-gray-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-[#1a5276] rounded-full" style={{ width: `${usePct ?? 0}%` }} />
+                  </div>
+                  <p className="text-[9.5px] text-gray-400 leading-relaxed mt-2">
+                    Days the student opened the InMind app. This is not attendance, and shows nothing they wrote or answered.
+                  </p>
+                </>
+              ) : (
+                <p className="text-[11px] text-gray-400">No app use recorded yet.</p>
+              )}
+            </Card>
+
+            {/* Enrolment history */}
+            <Card title="Enrolment History" Icon={History}>
+              {student.enrollments.length === 0 ? (
+                <p className="text-[11px] text-gray-400">No enrolment records.</p>
+              ) : (
+                student.enrollments.map((e) => (
+                  <div
+                    key={e.academic_year}
+                    className="flex items-center justify-between gap-3 py-2.5 border-b border-gray-100 last:border-0"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[12px] font-bold text-gray-800">{e.academic_year}</p>
+                      <p className="text-[10px] text-gray-400">
+                        Roll {e.roll_number || '—'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[11.5px] font-bold text-[#1a5276]">
+                        Grade {e.grade} · {e.section}
+                      </span>
+                      {e.is_current && (
+                        <span className="rounded-full border border-[#a9dfbf] bg-[#eafaf1] px-2 py-0.5 text-[9px] font-bold text-[#1e8449]">
+                          Current
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </Card>
+
+            {/* Login */}
+            <Card title="Login" Icon={KeyRound}>
+              <div className="flex items-center justify-between gap-3 py-2.5 border-b border-gray-100">
+                <span className="text-[11px] text-gray-500 shrink-0">Login ID</span>
+                <LoginId value={student.login_id} />
               </div>
-            </div>
-            <div className="flex items-end gap-1 mb-1">
-              <h3 className="text-[28px] font-bold text-[#1a5276] leading-none">{student.score}</h3>
-              <span className="text-[14px] font-bold text-gray-400 mb-1">%</span>
-            </div>
-          </div>
-        </div>
+              <div className="flex items-center justify-between gap-3 py-2.5 border-b border-gray-100">
+                <span className="text-[11px] text-gray-500 shrink-0">One-time code</span>
+                <CredentialPill state={credential} />
+              </div>
+              <Row label="Admission number" value={student.admission_number} mono />
+              <Row label="Expires" value={student.credential ? formatDate(student.credential.expires_at) : '—'} />
+              <Row label="Redeemed" value={student.credential?.redeemed_at ? formatDate(student.credential.redeemed_at) : '—'} />
+            </Card>
 
-        {/* Teacher Notes */}
-        <div className="bg-white rounded-[16px] shadow-sm border border-gray-100/50 overflow-hidden mb-4">
-          <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
-            <h3 className="text-[12px] font-bold text-gray-900 flex items-center gap-1.5">
-              <MessageSquare className="w-4 h-4 text-[#2980b9]" /> Teacher Remarks
-            </h3>
-            <button className="text-[10px] font-bold text-[#2980b9] hover:underline">Edit</button>
-          </div>
-          <div className="p-4">
-            <p className="text-[12px] text-gray-600 leading-relaxed">
-              {student.bio}
-            </p>
-          </div>
-        </div>
+            {/* Parent */}
+            <Card title="Parent / Guardian" Icon={Users}>
+              {student.parent ? (
+                <>
+                  <Row label="Name" value={student.parent.full_name} />
+                  <Row
+                    label="Relationship"
+                    value={RELATIONSHIPS.find((r) => r.value === student.parent.relationship)?.label
+                      ?? student.parent.relationship}
+                  />
+                  <Row label="Mobile" value={student.parent.phone_number} mono />
+                  <Row label="Contact email" value={student.parent.contact_email} />
+                  {student.siblingsUnknown && (
+                    <p className="text-[10px] text-gray-400 leading-relaxed mt-2">
+                      Couldn't check for linked siblings — this account may be
+                      shared with another child.
+                    </p>
+                  )}
+                  {student.siblings.length > 0 && (
+                    <p className="text-[10px] text-[#b9770e] leading-relaxed mt-2">
+                      Also linked to{' '}
+                      {student.siblings.map((s) => s.full_name || 'an unnamed student').join(', ')} —
+                      one account for the family.
+                    </p>
+                  )}
+                </>
+              ) : student.parentError ? (
+                <ErrorCard message={`Could not load the parent: ${student.parentError}`} />
+              ) : (
+                <>
+                  <p className="text-[11px] text-gray-400 leading-relaxed mb-2.5">
+                    No parent account linked.
+                  </p>
+                  <button
+                    onClick={() => setParentFor(student)}
+                    className="rounded-lg border border-[#aed6f1] bg-white px-3 py-1.5 text-[11px] font-bold text-[#1a5276] hover:bg-[#e8f4fc] transition-colors"
+                  >
+                    Add parent
+                  </button>
+                </>
+              )}
+            </Card>
 
-        {/* Recent Activity */}
-        <div className="bg-white rounded-[16px] shadow-sm border border-gray-100/50 overflow-hidden">
-          <div className="px-4 py-3 border-b border-gray-100 bg-gray-50/50">
-            <h3 className="text-[12px] font-bold text-gray-900 flex items-center gap-1.5">
-              <Activity className="w-4 h-4 text-[#2980b9]" /> Recent Activity
-            </h3>
-          </div>
-          <div className="p-4 flex flex-col gap-4">
-            <div className="flex gap-3 relative">
-              <div className="absolute left-3 top-6 bottom-0 w-px bg-gray-200" />
-              <div className="size-6 rounded-full bg-[#27ae60]/20 text-[#27ae60] grid place-items-center shrink-0 relative z-10">
-                <Check className="w-3 h-3" />
+            {/* Boundary */}
+            <div className="rounded-[16px] border border-gray-200 bg-white p-4 flex items-start gap-3">
+              <div className="size-9 rounded-xl bg-gray-100 grid place-items-center shrink-0">
+                <Lock className="w-4 h-4 text-gray-400" />
               </div>
               <div>
-                <p className="text-[12px] font-bold text-gray-900">Completed Weekly Timeline</p>
-                <p className="text-[10px] text-gray-500 mt-0.5">Today, 9:30 AM</p>
+                <p className="text-[12px] font-bold text-gray-800 leading-tight mb-1">
+                  Wellbeing data is not shown here
+                </p>
+                <p className="text-[10.5px] text-gray-500 leading-relaxed">
+                  Trait scores, behaviour metrics, check-ins and reflections belong to the
+                  student and their teacher. Attendance is the school
+                  register. App use only counts days the app was opened.
+                </p>
               </div>
             </div>
-            <div className="flex gap-3 relative">
-              <div className="size-6 rounded-full bg-[#2980b9]/20 text-[#2980b9] grid place-items-center shrink-0 relative z-10">
-                <Star className="w-3 h-3" />
-              </div>
-              <div>
-                <p className="text-[12px] font-bold text-gray-900">Scored 90% in BrainJam</p>
-                <p className="text-[10px] text-gray-500 mt-0.5">Yesterday, 2:15 PM</p>
-              </div>
-            </div>
-          </div>
-        </div>
+          </>
+        )}
       </div>
-    </div>
-  );
-}
 
-function Check({ className }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className={className} stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-      <polyline points="20 6 9 17 4 12"></polyline>
-    </svg>
+      <EditStudentModal
+        isOpen={editOpen}
+        onClose={() => setEditOpen(false)}
+        student={student}
+        onSaved={afterChange}
+        onAddParent={() => setParentFor(student)}
+        parentAdded={parentAdded}
+      />
+
+      {parentFor && (
+        <AddParentModal
+          student={parentFor}
+          schoolName={activeSchool?.name}
+          schoolCode={activeSchool?.code}
+          onClose={closeAddParent}
+          onAdded={() => { setParentAddedTo(parentFor.user_id); afterChange(); }}
+        />
+      )}
+
+      <MoveSectionModal
+        isOpen={moveOpen}
+        onClose={() => setMoveOpen(false)}
+        student={student}
+        sections={sections}
+        schoolId={activeSchoolId}
+        academicYear={activeSchool?.academic_year}
+        onMoved={afterChange}
+      />
+    </div>
   );
 }
