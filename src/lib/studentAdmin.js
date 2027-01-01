@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { supabase, SUPABASE_URL } from './supabase';
 
 /**
  * Student record administration.
@@ -25,12 +25,13 @@ export async function fetchStudentDetail({ schoolId, studentId }) {
   if (error) throw error;
   if (!student) return null;
 
-  const [enrolRes, attRes, linkRes, credRes] = await Promise.all([
+  const [enrolRes, registerRes, appUseRes, linkRes, credRes] = await Promise.all([
     supabase
       .from('enrollments')
       .select('academic_year, grade, section, roll_number, is_current, created_at')
       .eq('student_id', student.user_id)
       .order('academic_year', { ascending: false }),
+    supabase.rpc('school_student_attendance', { p_student: student.user_id }),
     supabase
       .from('v_student_attendance')
       .select('days_present, school_days, attendance_pct, last_seen')
@@ -39,7 +40,9 @@ export async function fetchStudentDetail({ schoolId, studentId }) {
     supabase
       .from('parent_student')
       .select('parent_id, relationship, verified')
-      .eq('student_id', student.user_id),
+      .eq('student_id', student.user_id)
+      .order('verified', { ascending: false })
+      .order('id'),
     supabase
       .from('user_credentials')
       .select('issued_at, expires_at, redeemed_at')
@@ -56,6 +59,9 @@ export async function fetchStudentDetail({ schoolId, studentId }) {
   // True when the sibling lookup failed, so the UI can say "could not check"
   // rather than implying there are none.
   let siblingsUnknown = false;
+  // Kept apart from "no parent": on a failed lookup the screen must not offer
+  // to add a parent the student may already have.
+  let parentError = linkRes.error?.message ?? null;
   const parentId = linkRes.data?.[0]?.parent_id ?? null;
 
   if (parentId) {
@@ -71,7 +77,8 @@ export async function fetchStudentDetail({ schoolId, studentId }) {
         .eq('parent_id', parentId),
     ]);
 
-    parent = parentRes.data ?? null;
+    parent = parentRes.data ? { ...parentRes.data, relationship: linkRes.data[0].relationship } : null;
+    if (!parent) parentError = parentRes.error?.message ?? 'the linked parent account could not be read';
 
     // A failure here must not blank the sibling list silently. An empty list
     // renders as "this parent has no other children", which is the same
@@ -103,11 +110,17 @@ export async function fetchStudentDetail({ schoolId, studentId }) {
     full_name: student.users?.full_name?.trim() || null,
     email: student.users?.email || student.school_email || null,
     enrollments: enrolRes.data ?? [],
-    attendance: attRes.data
-      ? { ...attRes.data, attendance_pct: attRes.data.attendance_pct === null ? null : Number(attRes.data.attendance_pct) }
+    // The school register teachers mark. Kept apart from app use, each with
+    // its own error, so one failing never hides the other.
+    attendance: registerRes.data ?? null,
+    attendanceError: registerRes.error?.message ?? null,
+    appUse: appUseRes.data
+      ? { ...appUseRes.data, attendance_pct: appUseRes.data.attendance_pct === null ? null : Number(appUseRes.data.attendance_pct) }
       : null,
+    appUseError: appUseRes.error?.message ?? null,
     credential: credRes.data?.[0] ?? null,
     parent,
+    parentError,
     siblings,
     siblingsUnknown,
   };
@@ -143,6 +156,71 @@ export async function updateParentContact({ parentId, full_name, phone_number, c
     .eq('id', parentId);
 
   if (error) throw error;
+}
+
+export const RELATIONSHIPS = [
+  { value: 'father', label: 'Father' },
+  { value: 'mother', label: 'Mother' },
+  { value: 'guardian', label: 'Guardian' },
+  { value: 'other', label: 'Other' },
+];
+
+/** Parents already at this school with the same mobile or email. */
+export async function findParentMatches({ studentId, email, phone }) {
+  const { data, error } = await supabase.rpc('school_parent_matches', {
+    p_student: studentId, p_email: email || null, p_phone: phone || null,
+  });
+  if (error) throw error;
+  return data ?? [];
+}
+
+/** Links a parent who already has a login, so brothers and sisters share it. */
+export async function linkParent({ studentId, parentId, relationship }) {
+  const { error } = await supabase.rpc('school_link_parent', {
+    p_student: studentId, p_parent: parentId, p_relationship: relationship,
+  });
+  if (error) throw error;
+}
+
+/**
+ * Makes a parent login through the add-parent edge function. Like
+ * commit-import, the answer is the only time the code exists in plain text.
+ *
+ * An error with `unsure` set means no clear answer came back, so the parent
+ * may or may not have been added: trying again blindly could make a second one.
+ */
+export async function addParent({ studentId, full_name, phone_number, contact_email, relationship }) {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) throw new Error('Your session expired. Sign in again.');
+
+  let res;
+  let body;
+  try {
+    res = await fetch(`${SUPABASE_URL}/functions/v1/add-parent`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.access_token}`,
+        apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+      },
+      body: JSON.stringify({ student_id: studentId, full_name, phone_number, contact_email, relationship }),
+    });
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+
+  if (res?.ok && body?.credential_code) return body;
+  if (body?.error) throw new Error(body.error);
+  throw Object.assign(new Error('No clear answer came back from the server.'), { unsure: true });
+}
+
+/** True when the student has a linked parent now. Used when addParent is unsure. */
+export async function hasParent(studentId) {
+  const { data, error } = await supabase
+    .from('parent_student').select('id').eq('student_id', studentId).limit(1);
+  if (error) throw error;
+  return data.length > 0;
 }
 
 /**

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Header } from '../components/Header';
 import { EditStudentModal } from '../components/modals/EditStudentModal';
+import { AddParentModal } from '../components/modals/AddParentModal';
 import { MoveSectionModal } from '../components/modals/MoveSectionModal';
 import {
   LoadingCard, ErrorCard, EmptyCard, formatDate,
@@ -9,15 +10,15 @@ import {
 } from '../components/ui';
 import { useAuth } from '../lib/AuthContext';
 import { useRoster } from '../lib/useRoster';
-import { credentialState } from '../lib/queries';
-import { fetchStudentDetail, programmeDayFor } from '../lib/studentAdmin';
+import { credentialState, formatDay, registerPct } from '../lib/queries';
+import { fetchStudentDetail, programmeDayFor, RELATIONSHIPS } from '../lib/studentAdmin';
 import {
   ChevronLeft, KeyRound, Users, Lock, Pencil, ArrowLeftRight,
-  Activity, History, GraduationCap,
+  Activity, CalendarCheck, History, GraduationCap,
 } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
-  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata',
 });
 
 function Row({ label, value, mono = false }) {
@@ -46,11 +47,74 @@ function Card({ title, Icon, action, children }) {
   );
 }
 
-function attendanceTone(pct) {
+/** App use colour. Never used for attendance. */
+function appUseTone(pct) {
   if (pct === null || pct === undefined) return 'text-gray-400';
   if (pct >= 80) return 'text-[#1e8449]';
   if (pct >= 40) return 'text-[#b9770e]';
   return 'text-[#b03a2e]';
+}
+
+const monthName = (ym) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateString('en-GB', {
+  month: 'long', year: 'numeric', timeZone: 'UTC',
+});
+
+/** The school register for one student: this year, then this month and last month. */
+function RegisterSummary({ register }) {
+  const { year, months } = register;
+  const pct = registerPct(year.days, year.absent);
+
+  return (
+    <>
+      <p className="text-[10px] text-gray-400 mb-1">
+        This school year{year.name ? ` (${year.name})` : ''}
+      </p>
+      {pct === null ? (
+        <p className="text-[14px] font-bold text-gray-500 mb-2">Not marked yet</p>
+      ) : (
+        <>
+          <div className="flex items-baseline gap-2 mb-1.5">
+            <span className="text-[28px] font-bold leading-none text-[#1a5276]">{pct}%</span>
+            <span className="text-[11px] text-gray-500">
+              present {year.days - year.absent} of {year.days} marked day{year.days === 1 ? '' : 's'}
+            </span>
+          </div>
+          <div className="h-[4px] bg-gray-100 rounded-full overflow-hidden mb-2">
+            <div className="h-full bg-[#1a5276] rounded-full" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="text-[10.5px] text-gray-500 mb-2">{year.absent} absent · {year.late} late</p>
+        </>
+      )}
+
+      {(months ?? []).map((m, i) => {
+        const monthPct = registerPct(m.days, m.absent_on.length);
+        return (
+          <div key={m.month} className="py-2.5 border-t border-gray-100">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-[11px] text-gray-500">
+                {i === 0 ? 'This month' : 'Last month'} · {monthName(m.month)}
+              </span>
+              <span className={`text-[11.5px] font-bold ${monthPct === null ? 'text-gray-400' : 'text-gray-800'}`}>
+                {monthPct === null ? 'Not marked yet' : `${monthPct}%`}
+              </span>
+            </div>
+            {monthPct !== null && (
+              <p className="text-[10.5px] text-gray-500 leading-relaxed mt-1">
+                {m.days} day{m.days === 1 ? '' : 's'} marked · {m.late} late ·{' '}
+                {m.absent_on.length === 0
+                  ? 'no absences'
+                  : `absent on ${m.absent_on.map(formatDay).join(', ')}`}
+              </p>
+            )}
+          </div>
+        );
+      })}
+
+      <p className="text-[9.5px] text-gray-400 leading-relaxed mt-1">
+        From the register teachers mark. Late counts as present. Days that were not marked do not count.
+      </p>
+    </>
+  );
 }
 
 export function StudentProfile() {
@@ -64,14 +128,25 @@ export function StudentProfile() {
   const [error, setError] = useState('');
   const [editOpen, setEditOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
+  // A copy of the student the parent is being added to, so that the reload
+  // behind the one-time slip can't change or remove it.
+  const [parentFor, setParentFor] = useState(null);
+  // Who got a parent here, so "Add parent" isn't offered again if that reload fails.
+  const [parentAddedTo, setParentAddedTo] = useState(null);
+
+  // Header search can jump from one student to another on this same screen, so
+  // a slow answer for the first must not replace the second.
+  const loadIdRef = useRef(0);
 
   const load = useCallback(() => {
+    const loadId = ++loadIdRef.current;
+    const ifLatest = (fn) => (v) => { if (loadIdRef.current === loadId) fn(v); };
     if (!activeSchoolId) { setLoading(false); return; }
     setLoading(true);
     fetchStudentDetail({ schoolId: activeSchoolId, studentId })
-      .then((s) => { setStudent(s); setError(''); })
-      .catch((e) => setError(e?.message || 'Could not load this student.'))
-      .finally(() => setLoading(false));
+      .then(ifLatest((s) => { setStudent(s); setError(''); }))
+      .catch(ifLatest((e) => setError(e?.message || 'Could not load this student.')))
+      .finally(ifLatest(() => setLoading(false)));
   }, [activeSchoolId, studentId]);
 
   useEffect(load, [load]);
@@ -84,11 +159,13 @@ export function StudentProfile() {
   const day = programmeDayFor(currentSection?.cohort);
 
   const credential = student ? credentialState(student.credential) : null;
-  const pct = student?.attendance?.attendance_pct ?? null;
+  const usePct = student?.appUse?.attendance_pct ?? null;
 
   const backTo = `/classes/${encodeURIComponent(gradeId)}/${encodeURIComponent(sectionId)}`;
 
   const afterChange = () => { load(); roster.reload(); };
+  const closeAddParent = useCallback(() => setParentFor(null), []);
+  const parentAdded = !!student && parentAddedTo === student.user_id;
 
   return (
     <div className="min-h-[100dvh] bg-[#f0f4f8] max-w-[440px] mx-auto relative pb-10">
@@ -166,30 +243,43 @@ export function StudentProfile() {
               />
             </Card>
 
-            {/* Attendance — app participation only */}
-            <Card title="Attendance" Icon={Activity}>
-              {student.attendance ? (
+            {/* Attendance — the school register teachers mark */}
+            <Card title="Attendance" Icon={CalendarCheck}>
+              {student.attendanceError ? (
+                <ErrorCard message={`Could not load attendance: ${student.attendanceError}`} />
+              ) : student.attendance ? (
+                <RegisterSummary register={student.attendance} />
+              ) : (
+                <p className="text-[11px] text-gray-400">Not marked yet</p>
+              )}
+            </Card>
+
+            {/* App use — days the app was opened, never attendance */}
+            <Card title="App use" Icon={Activity}>
+              {student.appUseError ? (
+                <ErrorCard message={`Could not load app use: ${student.appUseError}`} />
+              ) : student.appUse ? (
                 <>
                   <div className="flex items-baseline gap-2 mb-1">
-                    <span className={`text-[28px] font-bold leading-none ${attendanceTone(pct)}`}>
-                      {pct === null ? '—' : `${pct}%`}
+                    <span className={`text-[28px] font-bold leading-none ${appUseTone(usePct)}`}>
+                      {usePct === null ? '—' : `${usePct}%`}
                     </span>
                     <span className="text-[11px] text-gray-400">
-                      {student.attendance.days_present} of {student.attendance.school_days} school days
+                      opened on {student.appUse.days_present} of {student.appUse.school_days} weekdays
                     </span>
                   </div>
                   <p className="text-[10px] text-gray-400 mb-2">
-                    Last 30 days · last seen {formatDate(student.attendance.last_seen)}
+                    Last 30 days · {student.appUse.last_seen ? `last opened ${formatDay(student.appUse.last_seen)}` : 'not opened'}
                   </p>
                   <div className="h-[4px] bg-gray-100 rounded-full overflow-hidden">
-                    <div className="h-full bg-[#1a5276] rounded-full" style={{ width: `${pct ?? 0}%` }} />
+                    <div className="h-full bg-[#1a5276] rounded-full" style={{ width: `${usePct ?? 0}%` }} />
                   </div>
                   <p className="text-[9.5px] text-gray-400 leading-relaxed mt-2">
-                    Days the student opened the app. Nothing about what they wrote or answered.
+                    Days the student opened the InMind app. This is not attendance, and shows nothing they wrote or answered.
                   </p>
                 </>
               ) : (
-                <p className="text-[11px] text-gray-400">No participation recorded yet.</p>
+                <p className="text-[11px] text-gray-400">No app use recorded yet.</p>
               )}
             </Card>
 
@@ -244,6 +334,11 @@ export function StudentProfile() {
               {student.parent ? (
                 <>
                   <Row label="Name" value={student.parent.full_name} />
+                  <Row
+                    label="Relationship"
+                    value={RELATIONSHIPS.find((r) => r.value === student.parent.relationship)?.label
+                      ?? student.parent.relationship}
+                  />
                   <Row label="Mobile" value={student.parent.phone_number} mono />
                   <Row label="Contact email" value={student.parent.contact_email} />
                   {student.siblingsUnknown && (
@@ -260,10 +355,20 @@ export function StudentProfile() {
                     </p>
                   )}
                 </>
+              ) : student.parentError ? (
+                <ErrorCard message={`Could not load the parent: ${student.parentError}`} />
               ) : (
-                <p className="text-[11px] text-gray-400 leading-relaxed">
-                  No parent account linked. This student was created without a guardian name.
-                </p>
+                <>
+                  <p className="text-[11px] text-gray-400 leading-relaxed mb-2.5">
+                    No parent account linked.
+                  </p>
+                  <button
+                    onClick={() => setParentFor(student)}
+                    className="rounded-lg border border-[#aed6f1] bg-white px-3 py-1.5 text-[11px] font-bold text-[#1a5276] hover:bg-[#e8f4fc] transition-colors"
+                  >
+                    Add parent
+                  </button>
+                </>
               )}
             </Card>
 
@@ -278,7 +383,8 @@ export function StudentProfile() {
                 </p>
                 <p className="text-[10.5px] text-gray-500 leading-relaxed">
                   Trait scores, behaviour metrics, check-ins and reflections belong to the
-                  student and their teacher. Attendance above is app usage only.
+                  student and their teacher. Attendance is the school
+                  register. App use only counts days the app was opened.
                 </p>
               </div>
             </div>
@@ -291,7 +397,19 @@ export function StudentProfile() {
         onClose={() => setEditOpen(false)}
         student={student}
         onSaved={afterChange}
+        onAddParent={() => setParentFor(student)}
+        parentAdded={parentAdded}
       />
+
+      {parentFor && (
+        <AddParentModal
+          student={parentFor}
+          schoolName={activeSchool?.name}
+          schoolCode={activeSchool?.code}
+          onClose={closeAddParent}
+          onAdded={() => { setParentAddedTo(parentFor.user_id); afterChange(); }}
+        />
+      )}
 
       <MoveSectionModal
         isOpen={moveOpen}

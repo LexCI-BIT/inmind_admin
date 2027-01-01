@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   X, Check, UserCog, AlertCircle, Lock, User, Hash, Calendar, ListOrdered,
   VenetianMask, Languages, Activity, ChevronDown, Users, Phone, Mail, Info,
@@ -14,13 +14,43 @@ function splitName(full) {
   return { first: parts[0], last: parts.slice(1).join(' ') };
 }
 
+// Outside the modal: defined inside it, they would be new components on every
+// key press and the field being typed in would lose its focus.
+const label = 'text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block';
+const field =
+  'w-full pl-9 pr-3 py-2.5 border border-gray-200 rounded-lg text-[12.5px] text-gray-800 ' +
+  'placeholder:text-gray-400 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/60';
+const selectField = `${field} appearance-none pr-8 cursor-pointer`;
+
+const Heading = ({ Icon, children }) => (
+  <div className="flex items-center gap-2 mb-3 mt-1">
+    <Icon className="w-3.5 h-3.5 text-[#1a5276]" />
+    <span className="text-[9.5px] font-bold text-[#1a5276] uppercase tracking-wider">{children}</span>
+    <div className="flex-1 h-px bg-gray-100" />
+  </div>
+);
+
+const Wrap = ({ id, labelText, Icon, children }) => (
+  <div className="flex-1 min-w-0">
+    <label htmlFor={id} className={label}>{labelText}</label>
+    <div className="relative">
+      <Icon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 z-10" />
+      {children}
+    </div>
+  </div>
+);
+
+const Chevron = () => (
+  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+);
+
 /**
  * Edits a student's own record and, separately, the linked parent account.
  *
  * Section is NOT here — moving a student changes which day of content they
  * see, so it is its own confirmed action rather than a field on a form.
  */
-export function EditStudentModal({ isOpen, onClose, student, onSaved }) {
+export function EditStudentModal({ isOpen, onClose, student, onSaved, onAddParent, parentAdded }) {
   const [form, setForm] = useState({
     first_name: '', last_name: '', roll_number: '', date_of_birth: '',
     gender: '', preferred_language: '', status: 'Active',
@@ -29,8 +59,25 @@ export function EditStudentModal({ isOpen, onClose, student, onSaved }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  // Filled once per opening. Adding a parent reloads the student while this form
+  // is open, and that must not wipe what was typed: only the parent part, which
+  // was not on screen before, is filled then.
+  const filledFor = useRef(null);
+  const filledParent = useRef(null);
+
   useEffect(() => {
-    if (!isOpen || !student) return;
+    if (!isOpen || !student) { filledFor.current = null; return; }
+    const parentId = student.parent?.id ?? null;
+    if (filledFor.current !== student.user_id || filledParent.current !== parentId) {
+      filledParent.current = parentId;
+      setParentForm({
+        full_name: student.parent?.full_name ?? '',
+        phone_number: student.parent?.phone_number ?? '',
+        contact_email: student.parent?.contact_email ?? '',
+      });
+    }
+    if (filledFor.current === student.user_id) return;
+    filledFor.current = student.user_id;
     const { first, last } = splitName(student.full_name);
     setForm({
       first_name: first,
@@ -40,11 +87,6 @@ export function EditStudentModal({ isOpen, onClose, student, onSaved }) {
       gender: student.gender ?? '',
       preferred_language: student.preferred_language ?? '',
       status: student.status ?? 'Active',
-    });
-    setParentForm({
-      full_name: student.parent?.full_name ?? '',
-      phone_number: student.parent?.phone_number ?? '',
-      contact_email: student.parent?.contact_email ?? '',
     });
     setError('');
   }, [isOpen, student]);
@@ -92,34 +134,6 @@ export function EditStudentModal({ isOpen, onClose, student, onSaved }) {
       setSubmitting(false);
     }
   };
-
-  const label = 'text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block';
-  const field =
-    'w-full pl-9 pr-3 py-2.5 border border-gray-200 rounded-lg text-[12.5px] text-gray-800 ' +
-    'placeholder:text-gray-400 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/60';
-  const selectField = `${field} appearance-none pr-8 cursor-pointer`;
-
-  const Heading = ({ Icon, children }) => (
-    <div className="flex items-center gap-2 mb-3 mt-1">
-      <Icon className="w-3.5 h-3.5 text-[#1a5276]" />
-      <span className="text-[9.5px] font-bold text-[#1a5276] uppercase tracking-wider">{children}</span>
-      <div className="flex-1 h-px bg-gray-100" />
-    </div>
-  );
-
-  const Wrap = ({ id, labelText, Icon, children }) => (
-    <div className="flex-1 min-w-0">
-      <label htmlFor={id} className={label}>{labelText}</label>
-      <div className="relative">
-        <Icon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 z-10" />
-        {children}
-      </div>
-    </div>
-  );
-
-  const Chevron = () => (
-    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
-  );
 
   return (
     <>
@@ -261,23 +275,29 @@ export function EditStudentModal({ isOpen, onClose, student, onSaved }) {
                   </Wrap>
                 </div>
               </>
+            ) : student.parentError ? (
+              <p className="mb-5 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-[11px] font-medium text-red-700 leading-relaxed">
+                Could not load the parent: {student.parentError}. Reload the page and try again.
+              </p>
+            ) : parentAdded ? (
+              <p className="mb-5 rounded-lg border border-gray-200 bg-gray-50/60 px-3 py-3 text-[11px] text-gray-500 leading-relaxed">
+                Parent added. Reload the page if their details do not show here.
+              </p>
             ) : (
-              <div className="mb-5">
-                <div className="rounded-lg border border-gray-200 bg-gray-50/60 px-3 py-3">
-                  <p className="text-[11.5px] font-bold text-gray-700 mb-1">No parent account linked</p>
-                  <p className="text-[10.5px] text-gray-500 leading-relaxed mb-2.5">
-                    This student was created without a guardian name, so no parent
-                    account exists to edit.
-                  </p>
-                  <button
-                    type="button"
-                    disabled
-                    title="Creating a parent account needs the import edge function"
-                    className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-[11px] font-bold text-gray-400 cursor-not-allowed"
-                  >
-                    Add parent
-                  </button>
-                </div>
+              <div className="mb-5 rounded-lg border border-gray-200 bg-gray-50/60 px-3 py-3">
+                <p className="text-[11.5px] font-bold text-gray-700 mb-1">No parent account linked</p>
+                <p className="text-[10.5px] text-gray-500 leading-relaxed mb-2.5">
+                  Add a parent to give them a login. What you changed above stays here
+                  until you save it.
+                </p>
+                <button
+                  type="button"
+                  onClick={onAddParent}
+                  disabled={submitting}
+                  className="rounded-lg border border-[#aed6f1] bg-white px-3 py-1.5 text-[11px] font-bold text-[#1a5276] hover:bg-[#e8f4fc] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  Add parent
+                </button>
               </div>
             )}
 

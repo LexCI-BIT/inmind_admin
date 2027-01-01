@@ -5,7 +5,7 @@ import { useRoster } from '../lib/useRoster';
 import { School, Users, Layers, CalendarClock } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
-  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata',
 });
 
 export function ClassDashboard() {

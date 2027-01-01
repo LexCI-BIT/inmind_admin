@@ -9,7 +9,7 @@ import { ClassTeacherControl } from '../components/ClassTeacherControl';
 import { Users, CalendarClock, AlertTriangle, Plus, Upload } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
-  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata',
 });
 
 /** Programme day the class is on today, counting the start date as day 1. */

@@ -11,15 +11,15 @@ import {
 } from '../components/ui';
 import { useRoster } from '../lib/useRoster';
 import { useAuth } from '../lib/AuthContext';
-import { credentialState, byText, sectionKey } from '../lib/queries';
+import { credentialState, byText, sectionKey, formatDay } from '../lib/queries';
 import { ReissuePanel } from '../components/ReissuePanel';
 import {
-  Users, CalendarClock, Filter, Search, AlertTriangle,
+  Users, CalendarClock, CalendarCheck, Filter, Search, AlertTriangle,
   KeyRound, DoorOpen, Armchair, Activity, Zap, TrendingDown, Plus,
 } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
-  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata',
 });
 
 const DEFAULT_FILTERS = { status: 'All', credential: 'All', sortBy: 'name' };
@@ -74,12 +74,21 @@ function StatCard({ label, value, unit, caption, tone, Icon, pct }) {
   );
 }
 
-/** Participation colour: how often the student opened the app, nothing more. */
-function attendanceTone(pct) {
+/** App use colour: how often the student opened the app. Never used for attendance. */
+function appUseTone(pct) {
   if (pct === null || pct === undefined) return 'text-gray-400';
   if (pct >= 80) return 'text-[#1e8449]';
   if (pct >= 40) return 'text-[#b9770e]';
   return 'text-[#b03a2e]';
+}
+
+/** What the register says for this class today, in words. */
+function todayText(register) {
+  if (register?.today === 'marked') {
+    return `Marked · ${register.today_absent} absent, ${register.today_late} late`;
+  }
+  if (register?.today === 'no_school') return 'No school today';
+  return 'Not marked yet';
 }
 
 export function SectionDetail() {
@@ -111,17 +120,21 @@ export function SectionDetail() {
   );
   const credentials = data?.credentials;
   const attendance = data?.attendance;
+  const appUse = data?.appUse;
 
   const rows = useMemo(() => {
     if (!section) return [];
     return section.students.map((s) => ({
       ...s,
       credential: credentialState(credentials?.get(s.user_id)),
-      attendance: attendance?.byStudent.get(s.user_id) ?? null,
+      register: attendance?.byStudent.get(s.user_id) ?? null,
+      appUse: appUse?.byStudent.get(s.user_id) ?? null,
     }));
-  }, [section, credentials, attendance]);
+  }, [section, credentials, attendance, appUse]);
 
-  const sectionAttendance = attendance?.bySection.get(sectionKey(gradeId, sectionId)) ?? null;
+  const register = attendance?.bySection.get(sectionKey(gradeId, sectionId)) ?? null;
+  const registerPct = register?.pct ?? null;
+  const sectionAppUse = appUse?.bySection.get(sectionKey(gradeId, sectionId)) ?? null;
 
   const statuses = useMemo(() => [...new Set(rows.map((r) => r.status).filter(Boolean))], [rows]);
 
@@ -153,7 +166,7 @@ export function SectionDetail() {
   const redeemed = rows.filter((r) => r.credential.key === 'redeemed').length;
   const pending = rows.length - redeemed;
 
-  const avgAttendance = sectionAttendance?.avg_attendance_pct ?? null;
+  const avgAppUse = sectionAppUse?.avg_attendance_pct ?? null;
 
   return (
     <div className="min-h-[100dvh] bg-[#f0f4f8] max-w-[440px] mx-auto relative pb-10">
@@ -216,26 +229,52 @@ export function SectionDetail() {
                 />
               </div>
 
-              {/* Overall attendance = share of school days the class opened the
-                  app, averaged. Participation only — never what anyone said. */}
+              {/* The school register: days present / days marked, this school year. */}
               <div className="relative z-10">
                 <div className="flex items-center justify-between mb-1.5">
                   <p className="text-[9px] font-medium text-blue-100 flex items-center gap-1.5">
-                    <Activity className="w-3 h-3" /> Overall attendance
-                    <span className="text-blue-200/70">· last 30 days</span>
+                    <CalendarCheck className="w-3 h-3" /> Attendance
+                    <span className="text-blue-200/70">
+                      · this year{attendance?.academicYear ? ` (${attendance.academicYear})` : ''}
+                    </span>
                   </p>
                   <p className="text-[12px] font-bold text-white">
-                    {avgAttendance === null ? '—' : `${avgAttendance}%`}
+                    {attendance?.error ? 'Could not load' : registerPct === null ? 'Not marked yet' : `${registerPct}%`}
                   </p>
                 </div>
                 <div className="h-[4px] bg-black/20 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-white rounded-full transition-all"
-                    style={{ width: `${avgAttendance ?? 0}%` }}
+                    style={{ width: `${registerPct ?? 0}%` }}
                   />
                 </div>
               </div>
             </div>
+
+            {/* Today's register */}
+            {attendance?.error ? (
+              <div className="mb-4">
+                <ErrorCard message={`Could not load attendance: ${attendance.error}`} />
+              </div>
+            ) : (
+              <div className="rounded-[16px] border border-gray-200 bg-white p-4 mb-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="size-9 rounded-xl bg-[#e8f4fc] grid place-items-center shrink-0">
+                    <CalendarCheck className="w-4 h-4 text-[#1a5276]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-0.5">Attendance today</p>
+                    <p className="text-[12px] font-bold text-gray-900 leading-tight">{todayText(register)}</p>
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-0.5">Last marked</p>
+                  <p className="text-[12px] font-bold text-gray-900 leading-tight">
+                    {register?.last_marked_on ? formatDay(register.last_marked_on) : 'Never this year'}
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Programme start */}
             {section.cohort ? (
@@ -268,33 +307,45 @@ export function SectionDetail() {
               </div>
             )}
 
-            {/* Participation grid — all four from v_section_attendance */}
-            {sectionAttendance ? (
+            {/* App use — all four from v_section_attendance. Named apart from
+                attendance so nobody reads one as the other. */}
+            <div className="mb-3">
+              <h3 className="text-[14px] font-bold text-gray-900 leading-tight">App use</h3>
+              <p className="text-[10px] text-gray-500 font-medium mt-0.5">
+                Weekdays students opened the InMind app, last 30 days. This is not attendance.
+              </p>
+            </div>
+            {appUse?.error && (
+              <div className="mb-4">
+                <ErrorCard message={`Could not load app use: ${appUse.error}`} />
+              </div>
+            )}
+            {sectionAppUse ? (
               <div className="grid grid-cols-2 gap-3 mb-4">
                 <StatCard
-                  label="Attendance" value={avgAttendance ?? '—'} unit={avgAttendance === null ? '' : '%'}
-                  caption="Class average, 30 days" tone="blue" Icon={Activity} pct={avgAttendance}
+                  label="App use" value={avgAppUse ?? '—'} unit={avgAppUse === null ? '' : '%'}
+                  caption="Class average, 30 days" tone="blue" Icon={Activity} pct={avgAppUse}
                 />
                 <StatCard
-                  label="Active today" value={sectionAttendance.active_today}
-                  caption={`of ${sectionAttendance.students} students`} tone="green" Icon={Zap}
-                  pct={sectionAttendance.students ? (sectionAttendance.active_today / sectionAttendance.students) * 100 : 0}
+                  label="Opened today" value={sectionAppUse.active_today}
+                  caption={`of ${sectionAppUse.students} students`} tone="green" Icon={Zap}
+                  pct={sectionAppUse.students ? (sectionAppUse.active_today / sectionAppUse.students) * 100 : 0}
                 />
                 <StatCard
-                  label="Regular" value={sectionAttendance.regular}
+                  label="Regular users" value={sectionAppUse.regular}
                   caption="80% or more of days" tone="green" Icon={Users}
-                  pct={sectionAttendance.students ? (sectionAttendance.regular / sectionAttendance.students) * 100 : 0}
+                  pct={sectionAppUse.students ? (sectionAppUse.regular / sectionAppUse.students) * 100 : 0}
                 />
                 <StatCard
-                  label="Rarely active" value={sectionAttendance.rarely_active}
+                  label="Rare users" value={sectionAppUse.rarely_active}
                   caption="Under 40% of days" tone="red" Icon={TrendingDown}
-                  pct={sectionAttendance.students ? (sectionAttendance.rarely_active / sectionAttendance.students) * 100 : 0}
+                  pct={sectionAppUse.students ? (sectionAppUse.rarely_active / sectionAppUse.students) * 100 : 0}
                 />
               </div>
-            ) : (
+            ) : !appUse?.error && (
               <div className="rounded-[16px] border border-gray-200 bg-white p-4 mb-4 text-center">
                 <p className="text-[11.5px] text-gray-500">
-                  No participation data for this section yet.
+                  No app use for this section yet.
                 </p>
               </div>
             )}
@@ -421,7 +472,8 @@ export function SectionDetail() {
             ) : (
               <div className="rounded-[16px] overflow-hidden border border-gray-200">
                 {visible.map((s, i) => {
-                  const pct = s.attendance?.attendance_pct ?? null;
+                  const pct = s.register?.pct ?? null;
+                  const usePct = s.appUse?.attendance_pct ?? null;
                   return (
                     <button
                       key={s.id}
@@ -461,15 +513,22 @@ export function SectionDetail() {
                         <div className="mt-0.5"><LoginId value={s.login_id} /></div>
                         <p className="text-[10px] text-gray-400 mt-0.5">
                           Roll {s.roll_number || '—'}
-                          {s.attendance?.last_seen ? ` · last seen ${formatDate(s.attendance.last_seen)}` : ''}
+                          {usePct !== null && (
+                            <> · App use <span className={`font-bold ${appUseTone(usePct)}`}>{usePct}%</span></>
+                          )}
+                          {s.appUse?.last_seen ? ` · last opened ${formatDay(s.appUse.last_seen)}` : ''}
                         </p>
                       </div>
                       <div className="flex flex-col items-end gap-1 shrink-0">
                         <div className="text-right">
                           <p className="text-[8px] font-bold text-gray-400 uppercase tracking-wider">Attendance</p>
-                          <p className={`text-[13px] font-bold leading-none ${attendanceTone(pct)}`}>
-                            {pct === null ? '—' : `${pct}%`}
-                          </p>
+                          {pct === null ? (
+                            <p className="text-[10px] font-medium text-gray-400">
+                              {attendance?.error ? '—' : 'Not marked yet'}
+                            </p>
+                          ) : (
+                            <p className="text-[13px] font-bold leading-none text-[#1a5276]">{pct}%</p>
+                          )}
                         </div>
                         <div className="flex gap-1">
                           <StatusPill status={s.status} small />

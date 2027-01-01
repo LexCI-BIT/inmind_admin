@@ -15,19 +15,35 @@ import { supabase } from './supabase';
  * Admins manage accounts; behavioural data is not theirs to see.
  */
 
+const PAGE_SIZE = 1000;
+
+/**
+ * Every row of a query. The API returns at most 1,000 rows per request and
+ * says nothing about the rest, so a large school would quietly lose students.
+ * The query needs a fixed order, or pages could overlap.
+ */
+async function fetchAll(makeQuery) {
+  const rows = [];
+  for (;;) {
+    const { data, error } = await makeQuery().range(rows.length, rows.length + PAGE_SIZE - 1);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if ((data ?? []).length < PAGE_SIZE) return rows;
+  }
+}
+
 /** Most recent credential per user, keyed by user_id. */
 export async function fetchCredentialsByUser(schoolId) {
-  const { data, error } = await supabase
+  const data = await fetchAll(() => supabase
     .from('user_credentials')
     .select('user_id, issued_at, expires_at, redeemed_at')
     .eq('school_id', schoolId)
-    .order('issued_at', { ascending: false });
-
-  if (error) throw error;
+    .order('issued_at', { ascending: false })
+    .order('user_id'));
 
   const byUser = new Map();
   // Ordered newest first, so the first row seen for a user is the current one.
-  for (const row of data ?? []) {
+  for (const row of data) {
     if (!byUser.has(row.user_id)) byUser.set(row.user_id, row);
   }
   return byUser;
@@ -48,7 +64,7 @@ export function credentialState(cred) {
 }
 
 export async function fetchStudents(schoolId) {
-  const { data, error } = await supabase
+  const data = await fetchAll(() => supabase
     .from('students')
     .select(
       // parents_name / parents_phone are gone from the table — parent contact
@@ -60,11 +76,10 @@ export async function fetchStudents(schoolId) {
     .eq('school_id', schoolId)
     .order('class_name')
     .order('section')
-    .order('roll_number');
+    .order('roll_number')
+    .order('id'));
 
-  if (error) throw error;
-
-  return (data ?? []).map((s) => ({
+  return data.map((s) => ({
     ...s,
     full_name: s.users?.full_name?.trim() || null,
     email: s.users?.email || s.school_email || null,
@@ -117,42 +132,69 @@ export async function fetchCohorts(schoolId) {
   return data ?? [];
 }
 
+/** Days present / days marked, rounded down. Null when nothing was marked. */
+export function registerPct(days, absent) {
+  return days > 0 ? Math.floor((100 * (days - absent)) / days) : null;
+}
+
+/** A plain date such as 2026-12-31. Formatted in UTC so no time zone can shift the day. */
+export function formatDay(value) {
+  if (!value) return '—';
+  return new Date(`${value}T00:00:00Z`).toLocaleDateString('en-GB', {
+    day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+  });
+}
+
 /**
- * Attendance here means app participation — days a student opened InMind —
- * not anything they said or scored inside it. That distinction is why an
- * admin may see it at all.
+ * Attendance is the school register that teachers mark, for this school year.
+ * Late counts as present and days that were not marked do not count; the
+ * server works out the percentages.
+ *
+ * The error is returned, not thrown: the roster must still render without the
+ * register, with a note saying it failed.
  */
 export async function fetchAttendance(schoolId) {
-  const [studentRes, sectionRes] = await Promise.all([
-    supabase
+  const { data, error } = await supabase.rpc('school_attendance', { p_school: schoolId });
+  return {
+    academicYear: data?.academic_year ?? null,
+    byStudent: new Map((data?.students ?? []).map((r) => [r.student_id, r])),
+    bySection: new Map((data?.sections ?? []).map((r) => [sectionKey(r.class_name, r.section), r])),
+    error: error?.message ?? null,
+  };
+}
+
+const withPct = (row, key) => ({ ...row, [key]: row[key] === null ? null : Number(row[key]) });
+
+/**
+ * App use: how many of the last 30 days' weekdays a student opened InMind.
+ * This is NOT attendance, and says nothing about what they did in the app.
+ * Errors are returned for the same reason as in fetchAttendance.
+ */
+export async function fetchAppUse(schoolId) {
+  const [studentRes, sectionRes] = await Promise.allSettled([
+    fetchAll(() => supabase
       .from('v_student_attendance')
       .select('student_id, days_present, school_days, attendance_pct, last_seen')
-      .eq('school_id', schoolId),
-    supabase
+      .eq('school_id', schoolId)
+      .order('student_id')),
+    fetchAll(() => supabase
       .from('v_section_attendance')
       .select('class_name, section, students, avg_attendance_pct, regular, rarely_active, active_today')
-      .eq('school_id', schoolId),
+      .eq('school_id', schoolId)
+      .order('class_name')
+      .order('section')),
   ]);
 
-  // Attendance is decoration, never load-bearing: if either view is
-  // unavailable the roster still renders, just without percentages.
-  const byStudent = new Map();
-  for (const r of studentRes.data ?? []) {
-    byStudent.set(r.student_id, {
-      ...r,
-      attendance_pct: r.attendance_pct === null ? null : Number(r.attendance_pct),
-    });
-  }
-
-  const bySection = new Map();
-  for (const r of sectionRes.data ?? []) {
-    bySection.set(sectionKey(r.class_name, r.section), {
-      ...r,
-      avg_attendance_pct: r.avg_attendance_pct === null ? null : Number(r.avg_attendance_pct),
-    });
-  }
-
-  return { byStudent, bySection, error: studentRes.error || sectionRes.error || null };
+  const failed = studentRes.reason ?? sectionRes.reason;
+  return {
+    byStudent: new Map(
+      (studentRes.value ?? []).map((r) => [r.student_id, withPct(r, 'attendance_pct')])
+    ),
+    bySection: new Map(
+      (sectionRes.value ?? []).map((r) => [sectionKey(r.class_name, r.section), withPct(r, 'avg_attendance_pct')])
+    ),
+    error: failed ? failed.message || 'Unknown error' : null,
+  };
 }
 
 /**
@@ -238,12 +280,13 @@ export function buildGrades(sections) {
 
 /** Loads everything the roster screens need in one pass. */
 export async function fetchRoster(schoolId) {
-  const [students, cohorts, teacherData, credentials, attendance] = await Promise.all([
+  const [students, cohorts, teacherData, credentials, attendance, appUse] = await Promise.all([
     fetchStudents(schoolId),
     fetchCohorts(schoolId),
     fetchTeachers(schoolId),
     fetchCredentialsByUser(schoolId),
     fetchAttendance(schoolId),
+    fetchAppUse(schoolId),
   ]);
 
   const sections = buildSections({
@@ -259,6 +302,7 @@ export async function fetchRoster(schoolId) {
     assignments: teacherData.assignments,
     credentials,
     attendance,
+    appUse,
     sections,
     grades: buildGrades(sections),
   };

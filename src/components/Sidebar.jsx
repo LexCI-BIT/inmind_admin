@@ -1,4 +1,4 @@
-import { X, LayoutDashboard, GraduationCap, Users, Bell, LogOut, ChevronDown, Upload, ScrollText } from 'lucide-react';
+import { X, LayoutDashboard, GraduationCap, Users, Bell, LogOut, ChevronDown, Upload, ScrollText, LifeBuoy } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext';
 import { confirmNavigation } from '../lib/navGuard';
@@ -15,6 +15,9 @@ const NAV = [
   { group: 'Records', items: [
     { path: '/import',        label: 'Recent Imports',     Icon: Upload },
     { path: '/audit',         label: 'Audit Log',          Icon: ScrollText },
+  ]},
+  { group: 'Help', items: [
+    { path: '/support',       label: 'Support',            Icon: LifeBuoy },
   ]},
 ];
 

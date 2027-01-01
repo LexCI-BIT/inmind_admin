@@ -14,6 +14,7 @@ import { NotificationsCenter } from './pages/NotificationsCenter';
 import { ImportFlow } from './pages/ImportFlow';
 import { ImportHistory } from './pages/ImportHistory';
 import { AuditLog } from './pages/AuditLog';
+import { Support } from './pages/Support';
 
 export default function App() {
   return (
@@ -53,6 +54,7 @@ export default function App() {
             <Route path="/teachers/import" element={<ImportFlow scope="teachers" />} />
             <Route path="/import" element={<ImportHistory />} />
             <Route path="/audit" element={<AuditLog />} />
+            <Route path="/support" element={<Support />} />
           </Route>
 
           {/* Unknown paths land on the dashboard; the guard sends signed-out

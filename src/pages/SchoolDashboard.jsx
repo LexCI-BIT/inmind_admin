@@ -8,7 +8,7 @@ import { fetchDashboard } from '../lib/dashboard';
 import { Users, GraduationCap, School, UserPlus, PlusCircle } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
-  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata',
 });
 
 function greeting() {
