@@ -115,12 +115,13 @@ export async function fetchAssignableTeachers(schoolId) {
 /**
  * Active teachers annotated with the class they already hold.
  *
- * Holding a class means an is_primary row for some section. A teacher can be
+ * Holding a class means an is_primary row for some section in the given
+ * year or later; last year's class does not stop a teacher taking one now. A teacher can be
  * a SUBJECT teacher (is_primary = false) of any number of sections and stay
  * eligible — the exclusion is on is_primary only, because a class teacher is
  * a single pastoral role, not a timetable entry.
  */
-export async function fetchClassTeacherCandidates(schoolId) {
+export async function fetchClassTeacherCandidates(schoolId, academicYear) {
   const [teachersRes, primaryRes] = await Promise.all([
     supabase
       .from('teachers')
@@ -129,7 +130,7 @@ export async function fetchClassTeacherCandidates(schoolId) {
       .eq('status', 'Active'),
     supabase
       .from('teacher_class')
-      .select('teacher_id, class_name, section')
+      .select('teacher_id, class_name, section, academic_year')
       .eq('school_id', schoolId)
       .eq('is_primary', true),
   ]);
@@ -138,7 +139,9 @@ export async function fetchClassTeacherCandidates(schoolId) {
   if (primaryRes.error) throw primaryRes.error;
 
   const holdsBy = new Map(
-    (primaryRes.data ?? []).map((a) => [a.teacher_id, `${a.class_name}-${a.section}`])
+    (primaryRes.data ?? [])
+      .filter((a) => !a.academic_year || !academicYear || a.academic_year >= academicYear)
+      .map((a) => [a.teacher_id, `${a.class_name}-${a.section}`])
   );
 
   const candidates = (teachersRes.data ?? [])

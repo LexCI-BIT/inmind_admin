@@ -6,6 +6,24 @@ import {
 import { STAFF_ROLES, TEACHER_STATUSES } from '../../lib/importSpec';
 import { updateTeacher, setPrimaryClass } from '../../lib/teachers';
 
+// Outside the component: defined inside, they would be new on every render
+// and each keystroke would rebuild the input and drop the cursor.
+const label = 'text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block';
+const field =
+  'w-full pl-9 pr-3 py-2.5 border border-gray-200 rounded-xl text-[12.5px] text-gray-800 ' +
+  'placeholder:text-gray-400 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/60';
+const selectField = `${field} appearance-none pr-8 cursor-pointer`;
+
+const Wrap = ({ id, labelText, Icon, children }) => (
+  <div className="flex-1 min-w-0">
+    <label htmlFor={id} className={label}>{labelText}</label>
+    <div className="relative">
+      <Icon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 z-10" />
+      {children}
+    </div>
+  </div>
+);
+
 /**
  * Edits the fields that actually exist on teachers, plus the primary class
  * assignment. Name and email live on users and are set at account creation,
@@ -102,22 +120,6 @@ export function EditTeacherModal({ isOpen, onClose, teacher, schoolId, sections,
       setSubmitting(false);
     }
   };
-
-  const label = 'text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block';
-  const field =
-    'w-full pl-9 pr-3 py-2.5 border border-gray-200 rounded-xl text-[12.5px] text-gray-800 ' +
-    'placeholder:text-gray-400 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/60';
-  const selectField = `${field} appearance-none pr-8 cursor-pointer`;
-
-  const Wrap = ({ id, labelText, Icon, children }) => (
-    <div className="flex-1 min-w-0">
-      <label htmlFor={id} className={label}>{labelText}</label>
-      <div className="relative">
-        <Icon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 z-10" />
-        {children}
-      </div>
-    </div>
-  );
 
   return (
     <>

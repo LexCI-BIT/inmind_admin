@@ -4,7 +4,8 @@ import {
   VenetianMask, GraduationCap, Tag, ListOrdered, Mail, UserCog, Languages, ChevronDown,
 } from 'lucide-react';
 import { GENDERS } from '../../lib/importSpec';
-import { createStudentManually, fetchExistingIdentifiers } from '../../lib/importApi';
+import { createStudentManually } from '../../lib/importApi';
+import { useSlipGuard } from '../../lib/useSlipGuard';
 import { CredentialSlips } from '../CredentialSlips';
 
 const LANGUAGES = ['English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Marathi', 'Bengali'];
@@ -15,6 +16,32 @@ const EMPTY = {
   student_email: '', parent_guardian_name: '', parent_guardian_email: '',
   preferred_language: 'English',
 };
+
+// Outside the component: defined inside, they would be new on every render
+// and each keystroke would rebuild the input and drop the cursor.
+const label = 'text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block';
+const field =
+  'w-full pl-9 pr-3 py-2.5 border border-gray-200 rounded-xl text-[12.5px] text-gray-800 ' +
+  'placeholder:text-gray-400 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/60';
+const selectField = `${field} appearance-none pr-8 cursor-pointer`;
+
+const SectionHeading = ({ Icon, children }) => (
+  <div className="flex items-center gap-2 mb-3 mt-1">
+    <Icon className="w-3.5 h-3.5 text-[#1a5276]" />
+    <span className="text-[9.5px] font-bold text-[#1a5276] uppercase tracking-wider">{children}</span>
+    <div className="flex-1 h-px bg-gray-100" />
+  </div>
+);
+
+const Field = ({ id, labelText, Icon, children }) => (
+  <div className="flex-1 min-w-0">
+    <label htmlFor={id} className={label}>{labelText}</label>
+    <div className="relative">
+      <Icon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 z-10" />
+      {children}
+    </div>
+  </div>
+);
 
 /**
  * Single-student add.
@@ -30,10 +57,10 @@ export function AddStudentModal({
   defaultGrade = '', defaultSection = '', onCreated,
 }) {
   const [form, setForm] = useState(EMPTY);
-  const [existing, setExisting] = useState(new Set());
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState([]);
   const [result, setResult] = useState(null);
+  const { guard, unguard, close } = useSlipGuard({ busy: submitting, slipShown: result?.slips.length > 0, onClose });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -45,7 +72,6 @@ export function AddStudentModal({
     });
     setErrors([]);
     setResult(null);
-    fetchExistingIdentifiers('students', schoolId).then(setExisting).catch(() => setExisting(new Set()));
   }, [isOpen, schoolId, school?.academic_year, defaultGrade, defaultSection]);
 
   const knownSections = useMemo(() => {
@@ -79,6 +105,7 @@ export function AddStudentModal({
     setErrors([]);
 
     setSubmitting(true);
+    guard();
     try {
       const outcome = await createStudentManually({
         schoolId,
@@ -86,7 +113,6 @@ export function AddStudentModal({
         row: { ...form, school_code: school?.code ?? '', status: 'Active' },
         context: {
           schoolCode: school?.code,
-          existing,
           knownSections,
           seatsLicensed: school?.seats_licensed ?? 0,
           currentStudents: school?.active_students ?? 0,
@@ -94,6 +120,7 @@ export function AddStudentModal({
       });
 
       if (!outcome.ok) {
+        unguard();
         setErrors(outcome.errors ?? ['The student could not be created.']);
         return;
       }
@@ -109,42 +136,21 @@ export function AddStudentModal({
           ...x, group: `Grade ${form.grade} · Section ${form.section}`,
         })),
       ];
-      setResult({ slips, warnings: outcome.warnings ?? [] });
+      const shown = slips.filter((s) => s.credential_code);
+      if (shown.length === 0) unguard();
+      setResult({ slips: shown, warnings: outcome.warnings ?? [] });
       onCreated?.();
     } catch (err) {
+      unguard();
       setErrors([err?.message || 'The student could not be created.']);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const label = 'text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block';
-  const field =
-    'w-full pl-9 pr-3 py-2.5 border border-gray-200 rounded-xl text-[12.5px] text-gray-800 ' +
-    'placeholder:text-gray-400 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/60';
-  const selectField = `${field} appearance-none pr-8 cursor-pointer`;
-
-  const SectionHeading = ({ Icon, children }) => (
-    <div className="flex items-center gap-2 mb-3 mt-1">
-      <Icon className="w-3.5 h-3.5 text-[#1a5276]" />
-      <span className="text-[9.5px] font-bold text-[#1a5276] uppercase tracking-wider">{children}</span>
-      <div className="flex-1 h-px bg-gray-100" />
-    </div>
-  );
-
-  const Field = ({ id, labelText, Icon, children }) => (
-    <div className="flex-1 min-w-0">
-      <label htmlFor={id} className={label}>{labelText}</label>
-      <div className="relative">
-        <Icon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 z-10" />
-        {children}
-      </div>
-    </div>
-  );
-
   return (
     <>
-      <div className="fixed inset-0 bg-[#0e3a56]/70 z-40" onClick={onClose} />
+      <div className="fixed inset-0 bg-[#0e3a56]/70 z-40" onClick={close} />
       <div className="fixed inset-0 z-50 grid place-items-center px-4 py-6 pointer-events-none">
         <div className="w-full max-w-[360px] max-h-full overflow-y-auto rounded-[16px] bg-white shadow-2xl pointer-events-auto">
 
@@ -158,11 +164,11 @@ export function AddStudentModal({
                   {result ? 'Student added' : 'Add New Student'}
                 </h2>
                 <p className="text-[10.5px] text-gray-500">
-                  {result ? 'Hand over the slip below' : 'Enter student details'}
+                  {result ? (result.slips.length ? 'Hand over the slip below' : 'No login code yet') : 'Enter student details'}
                 </p>
               </div>
             </div>
-            <button onClick={onClose} aria-label="Close" className="size-7 rounded-lg bg-gray-50 hover:bg-gray-100 grid place-items-center shrink-0 transition-colors">
+            <button onClick={close} aria-label="Close" className="size-7 rounded-lg bg-gray-50 hover:bg-gray-100 grid place-items-center shrink-0 transition-colors">
               <X className="w-3.5 h-3.5 text-gray-500" />
             </button>
           </div>
@@ -176,9 +182,11 @@ export function AddStudentModal({
                   ))}
                 </div>
               )}
-              <CredentialSlips slips={result.slips} schoolName={school?.name} schoolCode={school?.code} />
+              {result.slips.length > 0 && (
+                <CredentialSlips slips={result.slips} schoolName={school?.name} schoolCode={school?.code} />
+              )}
               <button
-                onClick={onClose}
+                onClick={close}
                 className="no-print mt-4 w-full rounded-xl border border-gray-200 py-2.5 text-[12.5px] font-bold text-gray-600 hover:bg-gray-50 transition-colors"
               >
                 Done
@@ -312,7 +320,7 @@ export function AddStudentModal({
               <div className="flex gap-2.5">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={close}
                   className="flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 py-2.5 text-[12.5px] font-bold text-gray-600 hover:bg-gray-50 transition-colors"
                 >
                   <X className="w-3.5 h-3.5" /> Cancel

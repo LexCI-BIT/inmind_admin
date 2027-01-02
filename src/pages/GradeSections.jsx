@@ -168,11 +168,10 @@ export function GradeSections() {
                         `/classes/${encodeURIComponent(section.class_name ?? '')}/${encodeURIComponent(section.section ?? '')}`
                       )
                     }
-                    disabled={section.students.length === 0}
                     className="w-full py-2.5 bg-[#f0f4f8] hover:bg-[#e8ecf1] rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-gray-200/50 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <span className="text-[12px] font-bold text-[#1a5276]">
-                      {section.students.length === 0 ? 'No students yet' : 'View students →'}
+                      {section.students.length === 0 ? 'Open section →' : 'View students →'}
                     </span>
                   </button>
                 </div>

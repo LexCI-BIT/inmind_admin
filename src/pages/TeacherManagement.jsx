@@ -4,15 +4,17 @@ import { Header } from '../components/Header';
 import { CreateSectionModal } from '../components/modals/CreateSectionModal';
 import { EditTeacherModal } from '../components/modals/EditTeacherModal';
 import { AddTeacherModal } from '../components/modals/AddTeacherModal';
+import { ReissuePanel } from '../components/ReissuePanel';
 import {
-  LoadingCard, ErrorCard, EmptyCard, Breadcrumb, formatDate, StatusPill,
+  LoadingCard, ErrorCard, EmptyCard, Breadcrumb, formatDate, StatusPill, CredentialPill,
 } from '../components/ui';
 import { useRoster } from '../lib/useRoster';
 import { useAuth } from '../lib/AuthContext';
 import { tenureYears } from '../lib/teachers';
+import { credentialState } from '../lib/queries';
 import {
   Users, UserPlus, Plus, Search, Pencil, Zap, UserX, Upload,
-  Building2, ArrowLeftRight, CalendarClock,
+  Building2, ArrowLeftRight, CalendarClock, KeyRound,
 } from 'lucide-react';
 
 const dateStr = new Date().toLocaleDateString('en-GB', {
@@ -76,6 +78,7 @@ export function TeacherManagement() {
   const [addClassOpen, setAddClassOpen] = useState(false);
   const [addTeacherOpen, setAddTeacherOpen] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [reissueFor, setReissueFor] = useState(null);
 
   const teachers = data?.teachers ?? EMPTY;
   const sections = data?.sections ?? EMPTY;
@@ -253,6 +256,15 @@ export function TeacherManagement() {
                           >
                             <Pencil className="w-3.5 h-3.5" /> Edit
                           </button>
+                          <FieldCell label="Login code">
+                            <CredentialPill state={credentialState(data?.credentials?.get(t.user_id))} small />
+                          </FieldCell>
+                          <button
+                            onClick={() => setReissueFor(t)}
+                            className="rounded-xl border border-gray-200 flex items-center justify-center gap-1.5 text-[11.5px] font-bold text-[#1a5276] hover:bg-gray-50 transition-colors"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" /> Reissue code
+                          </button>
                         </div>
                       </div>
                     );
@@ -385,6 +397,22 @@ export function TeacherManagement() {
         academicYear={activeSchool?.academic_year}
         onSaved={reload}
       />
+
+      {reissueFor && (
+        <ReissuePanel
+          people={[{
+            user_id: reissueFor.user_id,
+            name: reissueFor.full_name || reissueFor.login_id,
+            login_id: reissueFor.login_id,
+            role: 'teacher',
+            group: 'Staff',
+          }]}
+          schoolName={activeSchool?.name}
+          schoolCode={activeSchool?.code}
+          onDone={reload}
+          onClose={() => setReissueFor(null)}
+        />
+      )}
 
       <AddTeacherModal
         isOpen={addTeacherOpen}

@@ -3,13 +3,10 @@ import { supabase } from './supabase';
 /**
  * Every query here filters school_id explicitly.
  *
- * That is deliberate belt-and-braces: the RLS policies on students, teachers
- * and cohorts are NOT school-scoped today (students_select is
- * `user_id = auth.uid() OR current_role() IN ('admin','teacher')`, with no
- * school predicate), so the database would happily hand back another school's
- * rows once a second school exists. The client filter keeps this console
- * correct in the meantime, and becomes a harmless no-op once the policies are
- * tightened.
+ * For a school admin that is belt-and-braces: the RLS policies on students,
+ * teachers, cohorts, teacher_class and user_credentials already limit them to
+ * their own school (checked January 2027). A superadmin can read every school,
+ * so for them this filter is what makes a screen follow the school switcher.
  *
  * Nothing in this file reads trait scores, metrics, check-ins or reflections.
  * Admins manage accounts; behavioural data is not theirs to see.
@@ -22,7 +19,7 @@ const PAGE_SIZE = 1000;
  * says nothing about the rest, so a large school would quietly lose students.
  * The query needs a fixed order, or pages could overlap.
  */
-async function fetchAll(makeQuery) {
+export async function fetchAll(makeQuery) {
   const rows = [];
   for (;;) {
     const { data, error } = await makeQuery().range(rows.length, rows.length + PAGE_SIZE - 1);
@@ -87,30 +84,32 @@ export async function fetchStudents(schoolId) {
 }
 
 export async function fetchTeachers(schoolId) {
-  const [teachersRes, assignmentsRes] = await Promise.all([
-    supabase
+  const [teacherRows, assignments] = await Promise.all([
+    fetchAll(() => supabase
       .from('teachers')
       .select(
         'id, user_id, login_id, employee_id, staff_role, subjects, grade_levels, ' +
         'status, joining_date, mobile_number, gender, users:user_id (full_name, email)'
       )
-      .eq('school_id', schoolId),
-    supabase
+      .eq('school_id', schoolId)
+      .order('id')),
+    fetchAll(() => supabase
       .from('teacher_class')
       .select('teacher_id, class_name, section, is_primary, academic_year')
-      .eq('school_id', schoolId),
+      .eq('school_id', schoolId)
+      .order('teacher_id')
+      .order('class_name')
+      .order('section')
+      .order('academic_year')),
   ]);
 
-  if (teachersRes.error) throw teachersRes.error;
-  if (assignmentsRes.error) throw assignmentsRes.error;
-
   const byTeacher = new Map();
-  for (const a of assignmentsRes.data ?? []) {
+  for (const a of assignments) {
     if (!byTeacher.has(a.teacher_id)) byTeacher.set(a.teacher_id, []);
     byTeacher.get(a.teacher_id).push(a);
   }
 
-  const teachers = (teachersRes.data ?? [])
+  const teachers = teacherRows
     .map((t) => ({
       ...t,
       full_name: t.users?.full_name?.trim() || null,
@@ -119,7 +118,7 @@ export async function fetchTeachers(schoolId) {
     }))
     .sort(byText((t) => t.full_name));
 
-  return { teachers, assignments: assignmentsRes.data ?? [] };
+  return { teachers, assignments };
 }
 
 export async function fetchCohorts(schoolId) {
@@ -216,6 +215,42 @@ export function byText(get) {
 export const sectionKey = (className, section) => `${className ?? '—'}|${section ?? '—'}`;
 
 /**
+ * One cohort per section. The same section can exist in several school years,
+ * so take this year's; a section not yet set up for this year keeps its latest.
+ */
+export function currentCohorts(cohorts, academicYear) {
+  const byKey = new Map();
+  for (const c of cohorts) {
+    const key = sectionKey(c.class_name, c.section);
+    const held = byKey.get(key);
+    const better = !held
+      || (held.academic_year !== academicYear
+        && (c.academic_year === academicYear
+          || String(c.academic_year ?? '') > String(held.academic_year ?? '')));
+    if (better) byKey.set(key, c);
+  }
+  return [...byKey.values()];
+}
+
+/**
+ * Teachers with only their current class assignments, newest first, so last
+ * year's class teacher does not appear beside this year's. This school year's
+ * always count: new ones are saved under it, even for a section still shown
+ * from an earlier year. That section's own year counts too.
+ * Rows with no year are kept: there is nothing to rule them out by.
+ */
+export function currentTeachers(teachers, cohorts, academicYear) {
+  const yearOf = new Map(cohorts.map((c) => [sectionKey(c.class_name, c.section), c.academic_year]));
+  return teachers.map((t) => ({
+    ...t,
+    assignments: t.assignments
+      .filter((a) => !a.academic_year || !academicYear || a.academic_year === academicYear
+        || a.academic_year === yearOf.get(sectionKey(a.class_name, a.section)))
+      .sort((a, b) => String(b.academic_year ?? '').localeCompare(String(a.academic_year ?? ''))),
+  }));
+}
+
+/**
  * The roster's real shape: one entry per class/section that actually has
  * students, enriched with its cohort (programme_start_date) and class teacher.
  *
@@ -278,9 +313,9 @@ export function buildGrades(sections) {
   );
 }
 
-/** Loads everything the roster screens need in one pass. */
-export async function fetchRoster(schoolId) {
-  const [students, cohorts, teacherData, credentials, attendance, appUse] = await Promise.all([
+/** Loads everything the roster screens need in one pass, for one school year. */
+export async function fetchRoster(schoolId, academicYear) {
+  const [students, allCohorts, teacherData, credentials, attendance, appUse] = await Promise.all([
     fetchStudents(schoolId),
     fetchCohorts(schoolId),
     fetchTeachers(schoolId),
@@ -289,17 +324,14 @@ export async function fetchRoster(schoolId) {
     fetchAppUse(schoolId),
   ]);
 
-  const sections = buildSections({
-    students,
-    cohorts,
-    teachers: teacherData.teachers,
-  });
+  const cohorts = currentCohorts(allCohorts, academicYear);
+  const teachers = currentTeachers(teacherData.teachers, cohorts, academicYear);
+  const sections = buildSections({ students, cohorts, teachers });
 
   return {
     students,
     cohorts,
-    teachers: teacherData.teachers,
-    assignments: teacherData.assignments,
+    teachers,
     credentials,
     attendance,
     appUse,
