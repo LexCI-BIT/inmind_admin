@@ -28,11 +28,11 @@ function Picker({ isOpen, onClose, schoolId, className, section, current, academ
     setError('');
     setConfirmRemove(false);
     setLoading(true);
-    fetchClassTeacherCandidates(schoolId)
+    fetchClassTeacherCandidates(schoolId, academicYear)
       .then(({ candidates: c, totalActive: n }) => { setCandidates(c); setTotalActive(n); })
       .catch((e) => setError(e?.message || 'Could not load teachers.'))
       .finally(() => setLoading(false));
-  }, [isOpen, schoolId]);
+  }, [isOpen, schoolId, academicYear]);
 
   if (!isOpen) return null;
 

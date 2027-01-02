@@ -4,7 +4,8 @@ import {
   VenetianMask, UserCog, BookOpen, GraduationCap, Tag, Calendar, ChevronDown, Info,
 } from 'lucide-react';
 import { GENDERS, STAFF_ROLES } from '../../lib/importSpec';
-import { createTeacherManually, fetchExistingIdentifiers } from '../../lib/importApi';
+import { createTeacherManually } from '../../lib/importApi';
+import { useSlipGuard } from '../../lib/useSlipGuard';
 import { CredentialSlips } from '../CredentialSlips';
 
 const NEW_SUBJECT = '__new__';
@@ -13,6 +14,36 @@ const EMPTY = {
   employee_id: '', first_name: '', last_name: '', email: '', gender: '',
   mobile_number: '', role: '', joining_date: '',
 };
+
+// Outside the component: defined inside, they would be new on every render
+// and each keystroke would rebuild the input and drop the cursor.
+const label = 'text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block';
+const field =
+  'w-full pl-9 pr-3 py-2.5 border border-gray-200 rounded-lg text-[12.5px] text-gray-800 ' +
+  'placeholder:text-gray-400 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/60';
+const selectField = `${field} appearance-none pr-8 cursor-pointer`;
+
+const Heading = ({ Icon, children }) => (
+  <div className="flex items-center gap-2 mb-3 mt-1">
+    <Icon className="w-3.5 h-3.5 text-[#1a5276]" />
+    <span className="text-[9.5px] font-bold text-[#1a5276] uppercase tracking-wider">{children}</span>
+    <div className="flex-1 h-px bg-gray-100" />
+  </div>
+);
+
+const Wrap = ({ id, labelText, Icon, children }) => (
+  <div className="flex-1 min-w-0">
+    <label htmlFor={id} className={label}>{labelText}</label>
+    <div className="relative">
+      <Icon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 z-10" />
+      {children}
+    </div>
+  </div>
+);
+
+const Chevron = () => (
+  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+);
 
 /**
  * Add New Teacher.
@@ -29,10 +60,10 @@ export function AddTeacherModal({
   const [newSubject, setNewSubject] = useState('');
   const [grade, setGrade] = useState('');
   const [section, setSection] = useState('');
-  const [existing, setExisting] = useState(new Set());
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState([]);
   const [result, setResult] = useState(null);
+  const { guard, unguard, close } = useSlipGuard({ busy: submitting, slipShown: result?.slips.length > 0, onClose });
 
   const knownSubjects = useMemo(
     () => [...new Set((teachers ?? []).flatMap((t) => t.subjects ?? []).filter(Boolean))].sort(),
@@ -60,7 +91,6 @@ export function AddTeacherModal({
     setSection('');
     setErrors([]);
     setResult(null);
-    fetchExistingIdentifiers('teachers', schoolId).then(setExisting).catch(() => setExisting(new Set()));
   }, [isOpen, schoolId]);
 
   if (!isOpen) return null;
@@ -78,6 +108,7 @@ export function AddTeacherModal({
     const classSections = grade && section ? `${grade}-${section}` : '';
 
     setSubmitting(true);
+    guard();
     try {
       const outcome = await createTeacherManually({
         schoolId,
@@ -92,7 +123,6 @@ export function AddTeacherModal({
         },
         context: {
           schoolCode: school?.code,
-          existing,
           knownSections: new Set((sections ?? []).map((s) => `${s.class_name ?? ''}|${s.section ?? ''}`)),
           seatsLicensed: 0,
           currentStudents: 0,
@@ -100,58 +130,33 @@ export function AddTeacherModal({
       });
 
       if (!outcome.ok) {
+        unguard();
         setErrors(outcome.errors ?? ['The teacher could not be created.']);
         return;
       }
 
       const created = outcome.response.created?.[0];
+      if (!created.credential_code) unguard();
       setResult({
         slips: [{
           role: 'teacher', name: created.name, login_id: created.login_id,
           credential_code: created.credential_code, expires_at: created.expires_at ?? null,
           group: 'Staff',
-        }],
+        }].filter((s) => s.credential_code),
         warnings: outcome.warnings ?? [],
       });
       onCreated?.();
     } catch (err) {
+      unguard();
       setErrors([err?.message || 'The teacher could not be created.']);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const label = 'text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 block';
-  const field =
-    'w-full pl-9 pr-3 py-2.5 border border-gray-200 rounded-lg text-[12.5px] text-gray-800 ' +
-    'placeholder:text-gray-400 focus:outline-none focus:border-[#2980b9] transition-colors bg-gray-50/60';
-  const selectField = `${field} appearance-none pr-8 cursor-pointer`;
-
-  const Heading = ({ Icon, children }) => (
-    <div className="flex items-center gap-2 mb-3 mt-1">
-      <Icon className="w-3.5 h-3.5 text-[#1a5276]" />
-      <span className="text-[9.5px] font-bold text-[#1a5276] uppercase tracking-wider">{children}</span>
-      <div className="flex-1 h-px bg-gray-100" />
-    </div>
-  );
-
-  const Wrap = ({ id, labelText, Icon, children }) => (
-    <div className="flex-1 min-w-0">
-      <label htmlFor={id} className={label}>{labelText}</label>
-      <div className="relative">
-        <Icon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 z-10" />
-        {children}
-      </div>
-    </div>
-  );
-
-  const Chevron = () => (
-    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
-  );
-
   return (
     <>
-      <div className="fixed inset-0 bg-[#0e3a56]/70 z-40" onClick={onClose} />
+      <div className="fixed inset-0 bg-[#0e3a56]/70 z-40" onClick={close} />
       <div className="fixed inset-0 z-50 grid place-items-center px-4 py-6 pointer-events-none">
         <div className="w-full max-w-[360px] max-h-full overflow-y-auto rounded-[14px] bg-white shadow-2xl pointer-events-auto">
 
@@ -165,11 +170,11 @@ export function AddTeacherModal({
                   {result ? 'Teacher added' : 'Add New Teacher'}
                 </h2>
                 <p className="text-[10.5px] text-gray-500">
-                  {result ? 'Hand over the slip below' : 'Enter teacher details'}
+                  {result ? (result.slips.length ? 'Hand over the slip below' : 'No login code yet') : 'Enter teacher details'}
                 </p>
               </div>
             </div>
-            <button onClick={onClose} aria-label="Close" className="size-7 rounded-lg bg-gray-50 hover:bg-gray-100 grid place-items-center shrink-0 transition-colors">
+            <button onClick={close} aria-label="Close" className="size-7 rounded-lg bg-gray-50 hover:bg-gray-100 grid place-items-center shrink-0 transition-colors">
               <X className="w-3.5 h-3.5 text-gray-500" />
             </button>
           </div>
@@ -183,9 +188,11 @@ export function AddTeacherModal({
                   ))}
                 </div>
               )}
-              <CredentialSlips slips={result.slips} schoolName={school?.name} schoolCode={school?.code} />
+              {result.slips.length > 0 && (
+                <CredentialSlips slips={result.slips} schoolName={school?.name} schoolCode={school?.code} />
+              )}
               <button
-                onClick={onClose}
+                onClick={close}
                 className="no-print mt-4 w-full rounded-lg border border-gray-200 py-2.5 text-[12.5px] font-bold text-gray-600 hover:bg-gray-50 transition-colors"
               >
                 Done
@@ -331,7 +338,7 @@ export function AddTeacherModal({
               <div className="flex gap-2.5">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={close}
                   className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-gray-200 py-2.5 text-[12.5px] font-bold text-gray-600 hover:bg-gray-50 transition-colors"
                 >
                   <X className="w-3.5 h-3.5" /> Cancel

@@ -1,16 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Header } from '../components/Header';
 import { CredentialSlips } from '../components/CredentialSlips';
 import { LoadingCard, ErrorCard, Breadcrumb } from '../components/ui';
 import { useAuth } from '../lib/AuthContext';
 import { useRoster } from '../lib/useRoster';
-import { setNavGuard, clearNavGuard } from '../lib/navGuard';
+import { useSlipGuard } from '../lib/useSlipGuard';
 import { KINDS, validateRows, summarise } from '../lib/importSpec';
 import { downloadTemplate, parseFile } from '../lib/importXlsx';
 import {
   fetchExistingIdentifiers, createBatch, insertRows,
-  markPreviewed, cancelBatch, commitImport, MAX_IMPORT_ROWS,
+  markPreviewed, cancelBatch, commitBatch, MAX_IMPORT_ROWS,
 } from '../lib/importApi';
 import {
   Download, Upload, AlertTriangle, AlertCircle, CheckCircle2, ArrowLeft,
@@ -64,20 +64,15 @@ export function ImportFlow({ scope }) {
       ? `Import whole grade ${gradeId}`
       : 'Import teachers';
 
-  // Plaintext codes exist only here; guard both ways out of the screen.
-  useEffect(() => {
-    if (slips.length === 0) return undefined;
-    const handler = (e) => { e.preventDefault(); e.returnValue = ''; };
-    window.addEventListener('beforeunload', handler);
-    setNavGuard(
-      'The one-time codes on this screen have not been printed yet. ' +
-      'They cannot be shown again. Leave anyway?'
-    );
-    return () => {
-      window.removeEventListener('beforeunload', handler);
-      clearNavGuard();
-    };
-  }, [slips.length]);
+  // Plaintext codes exist only here; guard every way out of the screen.
+  const { guard, unguard, mayLeave, leaveTo } = useSlipGuard({
+    busy: !!busy,
+    slipShown: slips.length > 0,
+    onClose: () => navigate(backTo, { replace: true }),
+    message: 'The one-time codes on this screen cannot be shown again. ' +
+      'Leave without printing them?',
+  });
+  const go = (path) => leaveTo(navigate, path);
 
   const knownSections = useMemo(() => {
     const set = new Set();
@@ -176,8 +171,11 @@ export function ImportFlow({ scope }) {
     if (!batch || blocking) return;
     setError('');
     setBusy('Creating accounts…');
+    guard();
     try {
-      const response = await commitImport(batch.id);
+      const response = await commitBatch({
+        batchId: batch.id, kind, total: results.length, onStatus: setBusy,
+      });
       const byRow = new Map(results.map((r) => [r.row_number, r.raw]));
       const flat = [];
       for (const c of response.created ?? []) {
@@ -185,7 +183,9 @@ export function ImportFlow({ scope }) {
         const group = kind === 'students'
           ? `Grade ${raw.grade ?? '—'} · Section ${raw.section ?? '—'}`
           : 'Staff';
-        flat.push({
+        // No code when an account was made but its code could not be fetched;
+        // its warning says so.
+        if (c.credential_code) flat.push({
           role: kind === 'students' ? 'student' : 'teacher',
           name: c.name, login_id: c.login_id, credential_code: c.credential_code,
           expires_at: c.expires_at ?? null, group,
@@ -194,10 +194,14 @@ export function ImportFlow({ scope }) {
       }
       setCommitResult(response);
       setSlips(flat);
+      if (flat.length === 0) unguard();
       setStep('done');
       roster.reload();
     } catch (err) {
-      setError(err?.message || 'The commit failed.');
+      unguard();
+      setError(err?.unsure
+        ? `${err.message} When you are back online, press the button again. Nobody is created twice.`
+        : err?.message || 'The commit failed.');
     } finally {
       setBusy('');
     }
@@ -216,16 +220,16 @@ export function ImportFlow({ scope }) {
           <Breadcrumb
             items={
               scope === 'teachers'
-                ? [{ label: 'Teachers', onClick: () => navigate('/teachers') }, { label: 'Import' }]
+                ? [{ label: 'Teachers', onClick: () => go('/teachers') }, { label: 'Import' }]
                 : scope === 'grade'
                   ? [
-                    { label: 'Classes', onClick: () => navigate('/classes') },
-                    { label: `Grade ${gradeId}`, onClick: () => navigate(`/classes/${gradeId}`) },
+                    { label: 'Classes', onClick: () => go('/classes') },
+                    { label: `Grade ${gradeId}`, onClick: () => go(`/classes/${encodeURIComponent(gradeId)}`) },
                     { label: 'Import' },
                   ]
                   : [
-                    { label: `Grade ${gradeId}`, onClick: () => navigate(`/classes/${gradeId}`) },
-                    { label: `Section ${sectionId}`, onClick: () => navigate(backTo) },
+                    { label: `Grade ${gradeId}`, onClick: () => go(`/classes/${encodeURIComponent(gradeId)}`) },
+                    { label: `Section ${sectionId}`, onClick: () => go(backTo) },
                     { label: 'Add students' },
                   ]
             }
@@ -477,13 +481,13 @@ export function ImportFlow({ scope }) {
             )}
 
             <button
-              onClick={() => navigate(backTo)}
+              onClick={() => go(backTo)}
               className="no-print mt-5 w-full rounded-xl bg-[#1a5276] hover:bg-[#154360] py-3 text-[12.5px] font-bold text-white transition-colors"
             >
               {scope === 'section' ? `Back to section ${sectionId}` : scope === 'grade' ? `Back to grade ${gradeId}` : 'Back to teachers'}
             </button>
             <button
-              onClick={reset}
+              onClick={() => { if (mayLeave()) { unguard(); reset(); } }}
               className="no-print mt-2 w-full rounded-xl border border-gray-200 bg-white py-2.5 text-[12px] font-bold text-gray-600 hover:bg-gray-50 transition-colors"
             >
               Import another file

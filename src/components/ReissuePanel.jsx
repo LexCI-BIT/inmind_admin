@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { KeyRound, AlertTriangle, X } from 'lucide-react';
 import { CredentialSlips } from './CredentialSlips';
 import { reissueMany } from '../lib/queries';
-import { setNavGuard, clearNavGuard } from '../lib/navGuard';
+import { useSlipGuard } from '../lib/useSlipGuard';
 
 /**
  * Reissue one-time codes for a selection of people.
@@ -11,43 +11,43 @@ import { setNavGuard, clearNavGuard } from '../lib/navGuard';
  * a lost code cannot be looked up, only replaced, so the sheet is the only
  * moment the new plaintext exists.
  *
- * The nav guard is armed while slips are on screen because a sidebar click is
- * a React Router transition and fires no beforeunload; without it, navigating
- * away silently destroys codes that would then need reissuing again.
+ * useSlipGuard is armed from the moment the codes are requested, because each
+ * old code stops working at once: leaving by any route would destroy the new
+ * ones, which would then need reissuing again.
  */
 export function ReissuePanel({ people, schoolName, schoolCode, onClose, onDone }) {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => () => clearNavGuard(), []);
+  const { guard, unguard, close } = useSlipGuard({
+    busy,
+    slipShown: !!result,
+    onClose,
+    message: 'The new codes are shown only once and cannot be retrieved. Leave without printing them?',
+  });
 
   async function run() {
     setBusy(true);
     setError('');
+    guard();
     try {
       const outcome = await reissueMany(people);
       if (!outcome.slips.length) {
         // Every one failed — show why rather than an empty sheet.
+        unguard();
         setError(outcome.failures.map((f) => `${f.name}: ${f.message}`).join(' · ')
           || 'No codes could be reissued.');
         setBusy(false);
         return;
       }
       setResult(outcome);
-      setNavGuard('The new codes are shown only once. Leave without printing them?');
       onDone?.();
     } catch (e) {
+      unguard();
       setError(e.message || 'Could not reissue.');
     }
     setBusy(false);
-  }
-
-  function close() {
-    if (result && !window.confirm(
-      'The new codes are shown only once and cannot be retrieved. Close anyway?')) return;
-    clearNavGuard();
-    onClose();
   }
 
   return (
@@ -87,9 +87,9 @@ export function ReissuePanel({ people, schoolName, schoolCode, onClose, onDone }
               <div className="flex items-start gap-2 rounded-[14px] border border-[#f8c471] bg-[#fef5e7] px-4 py-3 mb-5">
                 <AlertTriangle className="w-4 h-4 text-[#b9770e] shrink-0 mt-px" />
                 <p className="text-[12px] text-[#8a6116] leading-relaxed">
-                  Their current codes stop working immediately. Anyone who has already
-                  signed in and set a password is unaffected by that password — but they
-                  will be asked to set a new one again.
+                  Their current codes stop working immediately, and so does any password
+                  they have already set. They sign in with the new code, then choose a
+                  new password.
                 </p>
               </div>
 

@@ -1,16 +1,53 @@
-# React + Vite
+# InMind Admin
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The web console where school admins manage students, teachers, classes, login
+codes and announcements. It uses the same Supabase project as the main InMind
+app, so **anything you change here changes real data** unless you point it at a
+test project.
 
-Currently, two official plugins are available:
+## Run it
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+You need Node.js 22.13 or newer.
 
-## React Compiler
+1. `npm install`
+2. Copy `.env.example` to `.env` and fill in `VITE_SUPABASE_ANON_KEY`. Without
+   this file the page is blank. Use the public (anon) key only, never the
+   service role key: this file is built into the website.
+3. `npm run dev`, then open http://localhost:5180
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Sign in with an `admin` or `superadmin` account.
 
-## Expanding the Oxlint configuration
+| Command | What it does |
+|---|---|
+| `npm run dev` | Runs the app on your computer |
+| `npm test` | Runs the automated tests (they never touch the real database) |
+| `npm run lint` | Checks the code for common mistakes |
+| `npm run build` | Builds the site into `dist/` |
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+On Vercel, add the same two `VITE_` values under Environment Variables.
+
+## Where things are
+
+| Folder | Contents |
+|---|---|
+| `src/pages` | One file per screen |
+| `src/components` | Shared parts, with pop-up forms in `modals/` |
+| `src/lib` | Reading and writing data, sign-in, import rules |
+| `tests` | Automated tests |
+
+The database rules and server functions (`commit-import`, `add-parent`,
+`reissue_credential`) live in Supabase, not in this repo.
+
+## Things to know before changing code
+
+- **Login codes are shown once.** Only a hash is stored. Any screen that shows
+  codes must use `src/lib/useSlipGuard.js`, which asks before the user leaves.
+- **Reissuing replaces the password.** The old code and any password the person
+  has set stop working at once.
+- **Create accounts through `commitBatch`** in `src/lib/importApi.js`. If the
+  connection drops, it finds out what was really created and gets new codes.
+- **Supabase returns at most 1,000 rows.** Use `fetchAll` in
+  `src/lib/queries.js` for any list that can grow.
+- **Sections repeat every school year.** Use `currentCohorts` and
+  `currentTeachers` so that years are not mixed.
+- **Wellbeing data is never shown here**, such as trait scores and check-ins.

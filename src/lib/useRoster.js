@@ -8,7 +8,8 @@ import { fetchRoster } from './queries';
  * to fetch whole; filtering and grouping happen in memory.
  */
 export function useRoster() {
-  const { activeSchoolId } = useAuth();
+  const { activeSchoolId, activeSchool } = useAuth();
+  const academicYear = activeSchool?.academic_year ?? null;
   const [state, setState] = useState({ loading: true, error: '', data: null });
 
   const load = useCallback(
@@ -19,7 +20,7 @@ export function useRoster() {
       }
       setState((s) => ({ ...s, loading: true, error: '' }));
       try {
-        const data = await fetchRoster(activeSchoolId);
+        const data = await fetchRoster(activeSchoolId, academicYear);
         if (!signal?.aborted) setState({ loading: false, error: '', data });
       } catch (err) {
         if (!signal?.aborted) {
@@ -27,7 +28,7 @@ export function useRoster() {
         }
       }
     },
-    [activeSchoolId]
+    [activeSchoolId, academicYear]
   );
 
   useEffect(() => {
